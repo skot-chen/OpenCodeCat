@@ -77,6 +77,32 @@ namespace OpenCodeCat
             Check(Core.ApiKey(ProviderKind.OpenCode) == "", "opencode does not see the commandcode key");
             Environment.SetEnvironmentVariable("COMMANDCODE_API_KEY", null);
 
+            // Claude
+            Usage cl = Core.ParseClaude("{\"five_hour\":{\"utilization\":8.0,\"resets_at\":\"2026-12-07T09:00:00Z\"},\"seven_day\":{\"utilization\":35.5,\"resets_at\":null},\"seven_day_sonnet\":null}");
+            Check(cl != null && cl.Rolling.Percent == 8 && cl.Weekly.Percent == 35.5 && cl.Monthly == null, "claude: five_hour / seven_day percent");
+            Check(cl != null && cl.Rolling.ResetsAt == "2026-12-07T09:00:00Z" && cl.Weekly.ResetsAt == "" && cl.Headline == cl.Weekly, "claude: reset times, null reset, headline = weekly");
+            Check(Core.ParseClaude("{\"error\":{\"message\":\"x\"}}") == null, "claude: error body -> null");
+            Login lg = Core.ClaudeLoginFromJson("{\"claudeAiOauth\":{\"accessToken\":\"tok\",\"expiresAt\":1000}}", now);
+            Check(lg != null && lg.Token == "tok" && lg.Expired, "claude: expired login detected");
+            lg = Core.ClaudeLoginFromJson("{\"claudeAiOauth\":{\"accessToken\":\"tok\",\"expiresAt\":99999999999999}}", now);
+            Check(lg != null && !lg.Expired && Core.ClaudeLoginFromJson("{}", now) == null, "claude: valid login / no login");
+            Check(Core.ApiKey(ProviderKind.Claude) == "", "claude: no credentials file -> empty");
+            Directory.CreateDirectory(Path.Combine(home, ".claude"));
+            File.WriteAllText(Path.Combine(home, ".claude", ".credentials.json"), "{\"claudeAiOauth\":{\"accessToken\":\"sk-ant-oat01-test\",\"expiresAt\":99999999999999}}");
+            Check(Core.ApiKey(ProviderKind.Claude) == "sk-ant-oat01-test", "claude: token read from ~/.claude/.credentials.json");
+
+            // Codex
+            Usage cx = Core.ParseCodex("{\"plan_type\":\"plus\",\"rate_limit\":{\"allowed\":true,\"primary_window\":{\"used_percent\":21,\"limit_window_seconds\":18000,\"reset_at\":1796600000},\"secondary_window\":{\"used_percent\":64,\"limit_window_seconds\":604800,\"reset_at\":1797000000}}}");
+            Check(cx != null && cx.Rolling.Percent == 21 && cx.Weekly.Percent == 64, "codex: primary = 5h, secondary = weekly");
+            Check(cx != null && cx.Rolling.ResetsAt == "2026-12-06T23:33:20Z", "codex: reset_at seconds -> ISO");
+            Usage cx1 = Core.ParseCodex("{\"rate_limit\":{\"primary_window\":{\"used_percent\":50,\"limit_window_seconds\":604800}}}");
+            Check(cx1 != null && cx1.Rolling == null && cx1.Weekly.Percent == 50, "codex: only a weekly window -> weekly bar");
+            Check(Core.ParseCodex("{\"detail\":\"x\"}") == null, "codex: no rate_limit -> null");
+            Login cxl = Core.CodexLoginFromJson("{\"OPENAI_API_KEY\":null,\"tokens\":{\"access_token\":\"at\",\"account_id\":\"acc\"}}");
+            Check(cxl != null && cxl.Token == "at" && cxl.AccountId == "acc", "codex: token + account id from auth.json");
+            Check(Core.CodexLoginFromJson("{\"OPENAI_API_KEY\":\"sk-x\"}") == null, "codex: API-key login has no usage -> null");
+            Check(Providers.Parse("codex") == ProviderKind.Codex && Providers.Parse("claude") == ProviderKind.Claude && Providers.Parse("?") == ProviderKind.OpenCode, "provider ids");
+
             // settings round trip
             var s = Core.LoadSettings();
             s["kind"] = "commandcode"; s["x"] = 120.5; s["lang"] = "en";

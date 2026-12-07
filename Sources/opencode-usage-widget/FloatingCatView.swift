@@ -74,21 +74,55 @@ func T(_ zh: String, _ en: String) -> String { Lang.en ? en : zh }
 
 // MARK: - Command Code
 
-/// 渠道类型：OpenCode（含任意兼容的中转）/ Command Code
+/// 渠道类型：OpenCode（含任意兼容的中转）/ Command Code / Claude Code / Codex
 enum ProviderKind: String, CaseIterable {
     case openCode = "opencode"
     case commandCode = "commandcode"
+    case claude = "claude"
+    case codex = "codex"
 
-    var title: String { self == .openCode ? "OpenCode" : "Command Code" }
-    var defaultName: String { self == .openCode ? "OpenCode Go" : "Command Code" }
+    var title: String {
+        switch self {
+        case .openCode: return "OpenCode"
+        case .commandCode: return "Command Code"
+        case .claude: return "Claude"
+        case .codex: return "Codex"
+        }
+    }
+    var defaultName: String {
+        switch self {
+        case .openCode: return "OpenCode Go"
+        case .commandCode: return "Command Code"
+        case .claude: return "Claude Code"
+        case .codex: return "Codex"
+        }
+    }
     var defaultEndpoint: String {
-        self == .openCode ? "https://opencode.ai/zen/go/v1/usage" : "https://api.commandcode.ai"
+        switch self {
+        case .openCode: return "https://opencode.ai/zen/go/v1/usage"
+        case .commandCode: return "https://api.commandcode.ai"
+        case .claude: return "https://api.anthropic.com/api/oauth/usage"
+        case .codex: return "https://chatgpt.com/backend-api/wham/usage"
+        }
     }
-    /// 面板保存的 key 写在这个文件里（600 权限）
+    /// Claude / Codex 用命令行自己的登录，不填 key；也没有月度额度
+    var usesLogin: Bool { self == .claude || self == .codex }
+    /// 面板保存的 key 写在这个文件里（600 权限）；登录类没有
     var keyFile: String {
-        NSHomeDirectory() + (self == .openCode ? "/.opencode-usage-key" : "/.opencodecat-commandcode-key")
+        switch self {
+        case .openCode: return NSHomeDirectory() + "/.opencode-usage-key"
+        case .commandCode: return NSHomeDirectory() + "/.opencodecat-commandcode-key"
+        default: return ""
+        }
     }
-    var envName: String { self == .openCode ? "OPENCODE_GO_API_KEY" : "COMMANDCODE_API_KEY" }
+    var envName: String {
+        switch self {
+        case .openCode: return "OPENCODE_GO_API_KEY"
+        case .commandCode: return "COMMANDCODE_API_KEY"
+        case .claude: return "CLAUDE_CODE_OAUTH_TOKEN"
+        case .codex: return ""
+        }
+    }
 }
 
 /// Command Code 各套餐的月额度（美元）。官方接口只给剩余额度，没有上限，
@@ -160,7 +194,104 @@ func commandCodeCliKey() -> String {
     return k.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
+// MARK: - Claude / Codex（只读命令行的登录；不保存、不上传、也不替它刷新）
+
+struct CliLogin {
+    var token: String
+    var accountId: String = ""
+    var expired = false
+}
+
+/// {"claudeAiOauth":{"accessToken":"…","expiresAt":<ms>}}（文件和钥匙串里是同一个形状）
+func claudeLoginFromJson(_ data: Data, now: Date = Date()) -> CliLogin? {
+    guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let o = j["claudeAiOauth"] as? [String: Any],
+          let t = (o["accessToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+    var l = CliLogin(token: t)
+    if let ms = (o["expiresAt"] as? NSNumber)?.doubleValue {
+        l.expired = Date(timeIntervalSince1970: ms / 1000) < now
+    }
+    return l
+}
+
+/// macOS 上 Claude Code 把登录放在钥匙串（服务名 "Claude Code-credentials"），
+/// 旧版本 / Linux 放在 ~/.claude/.credentials.json；都没有再看环境变量
+func claudeLogin() -> CliLogin? {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+    p.arguments = ["find-generic-password", "-s", "Claude Code-credentials", "-w"]
+    let out = Pipe()
+    p.standardOutput = out
+    p.standardError = FileHandle.nullDevice
+    if (try? p.run()) != nil {
+        let d = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        if p.terminationStatus == 0, let l = claudeLoginFromJson(d) { return l }
+    }
+    if let d = FileManager.default.contents(atPath: NSHomeDirectory() + "/.claude/.credentials.json"),
+       let l = claudeLoginFromJson(d) { return l }
+    if let e = ProcessInfo.processInfo.environment["CLAUDE_CODE_OAUTH_TOKEN"], !e.isEmpty {
+        return CliLogin(token: e.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    return nil
+}
+
+/// {"tokens":{"access_token":"…","account_id":"…"}}；只用 API key 登录的没有 tokens，也就没有用量窗口
+func codexLoginFromJson(_ data: Data) -> CliLogin? {
+    guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let t = j["tokens"] as? [String: Any],
+          let a = (t["access_token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !a.isEmpty else { return nil }
+    return CliLogin(token: a, accountId: (t["account_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+}
+
+func codexLogin() -> CliLogin? {
+    let env = ProcessInfo.processInfo.environment["CODEX_HOME"] ?? ""
+    let dir = env.isEmpty ? NSHomeDirectory() + "/.codex" : env
+    guard let d = FileManager.default.contents(atPath: dir + "/auth.json") else { return nil }
+    return codexLoginFromJson(d)
+}
+
+func cliLogin(_ k: ProviderKind) -> CliLogin? {
+    switch k {
+    case .claude: return claudeLogin()
+    case .codex: return codexLogin()
+    default: return nil
+    }
+}
+
+/// /api/oauth/usage：{"five_hour":{"utilization":0-100,"resets_at":"ISO"|null},"seven_day":{…}}
+func parseClaude(_ data: Data) -> [String: UsageWindow]? {
+    guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    var out: [String: UsageWindow] = [:]
+    for (src, dst) in [("five_hour", "rolling"), ("seven_day", "weekly")] {
+        guard let w = j[src] as? [String: Any], let p = (w["utilization"] as? NSNumber)?.doubleValue else { continue }
+        var u = UsageWindow()
+        u.percent = p
+        u.resetsAt = w["resets_at"] as? String ?? ""
+        out[dst] = u
+    }
+    return out.isEmpty ? nil : out
+}
+
+/// /backend-api/wham/usage：{"rate_limit":{"primary_window":{"used_percent","limit_window_seconds","reset_at":<秒>},"secondary_window":{…}}}
+/// 不超过 6 小时的窗口算 5 小时条，更长的算每周
+func parseCodex(_ data: Data) -> [String: UsageWindow]? {
+    guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let rl = (j["rate_limit"] ?? j["rateLimit"]) as? [String: Any] else { return nil }
+    var out: [String: UsageWindow] = [:]
+    for name in ["primary_window", "secondary_window"] {
+        guard let w = rl[name] as? [String: Any], let p = (w["used_percent"] as? NSNumber)?.doubleValue else { continue }
+        var u = UsageWindow()
+        u.percent = p
+        if let s = (w["reset_at"] as? NSNumber)?.doubleValue { u.resetsAt = isoFromEpochMs(s * 1000) }
+        let short = (w["limit_window_seconds"] as? NSNumber).map { $0.doubleValue <= 6 * 3600 } ?? (name == "primary_window")
+        if short && out["rolling"] == nil { out["rolling"] = u } else if out["weekly"] == nil { out["weekly"] = u }
+    }
+    return out.isEmpty ? nil : out
+}
+
 func readKeyFile(_ path: String) -> String {
+    if path.isEmpty { return "" }
     (try? String(contentsOfFile: path, encoding: .utf8))?
         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 }
@@ -195,8 +326,20 @@ final class UsageFetcher: ObservableObject, @unchecked Sendable {
         return URLSession(configuration: cfg)
     }()
     private let kindKey = "opencodecat.provider.kind"
-    private func nameKey(_ k: ProviderKind) -> String { k == .openCode ? "opencodecat.provider.name" : "opencodecat.cc.name" }
-    private func endpointKey(_ k: ProviderKind) -> String { k == .openCode ? "opencodecat.provider.endpoint" : "opencodecat.cc.endpoint" }
+    func nameKey(_ k: ProviderKind) -> String {
+        switch k {
+        case .openCode: return "opencodecat.provider.name"
+        case .commandCode: return "opencodecat.cc.name"
+        default: return "opencodecat.\(k.rawValue).name"
+        }
+    }
+    func endpointKey(_ k: ProviderKind) -> String {
+        switch k {
+        case .openCode: return "opencodecat.provider.endpoint"
+        case .commandCode: return "opencodecat.cc.endpoint"
+        default: return "opencodecat.\(k.rawValue).endpoint"
+        }
+    }
 
     init() {
         migrateOldKeys()
@@ -234,6 +377,7 @@ final class UsageFetcher: ObservableObject, @unchecked Sendable {
 
     /// key 优先级：面板保存的文件 > 环境变量 >（Command Code）命令行登录文件
     func apiKey(for k: ProviderKind) -> String {
+        if k.usesLogin { return cliLogin(k)?.token ?? "" }
         let f = readKeyFile(k.keyFile)
         if !f.isEmpty { return f }
         if let e = ProcessInfo.processInfo.environment[k.envName], !e.isEmpty { return e }
@@ -243,9 +387,15 @@ final class UsageFetcher: ObservableObject, @unchecked Sendable {
 
     var endpointHost: String { URL(string: endpoint)?.host ?? T("地址无效", "invalid address") }
 
-    private func request(_ url: URL, key: String) -> URLRequest {
+    private func request(_ url: URL, key: String, kind: ProviderKind = .openCode, accountId: String = "") -> URLRequest {
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        if kind == .claude { req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta") }
+        if kind == .codex {
+            req.setValue("codex-cli", forHTTPHeaderField: "User-Agent")
+            req.setValue("codex", forHTTPHeaderField: "OAI-Product-Sku")
+            if !accountId.isEmpty { req.setValue(accountId, forHTTPHeaderField: "ChatGPT-Account-ID") }
+        }
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         req.setValue("no-cache", forHTTPHeaderField: "Pragma")
         req.setValue(UUID().uuidString, forHTTPHeaderField: "X-Request-Nonce")
@@ -269,6 +419,12 @@ final class UsageFetcher: ObservableObject, @unchecked Sendable {
 
     private func httpError(_ data: Data?, _ resp: URLResponse?, _ err: Error?) -> String {
         let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
+        if code == 401 && kind == .claude {
+            return T("Claude 登录已失效：在终端运行一次 claude 即可刷新", "Claude login expired: run claude once in a terminal to refresh it")
+        }
+        if code == 401 && kind == .codex {
+            return T("Codex 登录已失效：在终端运行一次 codex 即可刷新", "Codex login expired: run codex once in a terminal to refresh it")
+        }
         let base = err?.localizedDescription ?? "HTTP \(code)" + T("（\(endpointHost)）", " (\(endpointHost))")
         if let d = errorDetail(data) { return "\(base): \(d)" }
         return base
@@ -285,6 +441,7 @@ final class UsageFetcher: ObservableObject, @unchecked Sendable {
     func fetch() {
         fetchSeq += 1
         let seq = fetchSeq
+        if kind.usesLogin { fetchLogin(seq); return }
         let key = apiKey
         guard !key.isEmpty else {
             fail(kind == .openCode
@@ -334,6 +491,42 @@ final class UsageFetcher: ObservableObject, @unchecked Sendable {
         }.resume()
     }
 
+    /// Claude / Codex：读命令行登录，带上各自要求的请求头。登录过期只提示，不替它刷新
+    /// （刷新会换掉命令行自己的登录，让它掉线）
+    private func fetchLogin(_ seq: Int) {
+        let k = kind
+        guard let login = cliLogin(k) else {
+            fail(k == .claude
+                 ? T("没找到 Claude Code 登录：先在终端运行 claude 并登录", "No Claude Code login found: run claude in a terminal and sign in")
+                 : T("没找到 Codex 登录：先在终端运行 codex 并用 ChatGPT 账号登录", "No Codex login found: run codex in a terminal and sign in with ChatGPT"))
+            return
+        }
+        if login.expired {
+            fail(T("Claude 登录已过期：在终端运行一次 claude 即可刷新", "Claude login expired: run claude once in a terminal to refresh it"))
+            return
+        }
+        guard let url = URL(string: endpoint), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+            fail(T("接口地址无效：", "Invalid address: ") + endpoint)
+            return
+        }
+        session.dataTask(with: request(url, key: login.token, kind: k, accountId: login.accountId)) { [weak self] data, resp, err in
+            Task { @MainActor in
+                guard let self, seq == self.fetchSeq else { return }
+                guard let http = resp as? HTTPURLResponse, http.statusCode == 200, let data else {
+                    self.fail(self.httpError(data, resp, err))
+                    return
+                }
+                if let usage = k == .claude ? parseClaude(data) : parseCodex(data) {
+                    self.apply(usage)
+                } else {
+                    self.fail(k == .claude
+                              ? T("Claude 没有返回用量（企业 / API 账号没有这些额度）", "Claude returned no usage (Enterprise / API accounts have no such limits)")
+                              : T("Codex 没有返回用量（用 API key 登录的没有这些额度）", "Codex returned no usage (API-key logins have no such limits)"))
+                }
+            }
+        }.resume()
+    }
+
     /// 面板保存：类型/名称/地址存偏好设置；key 非空则写进该类型的 600 文件，
     /// 为空表示"不更换"（不会把环境变量里的 key 复制进文件）
     func saveProvider(kind k: ProviderKind, name: String, endpoint: String, key: String) {
@@ -350,7 +543,7 @@ final class UsageFetcher: ObservableObject, @unchecked Sendable {
         if !n.isEmpty { ud.set(n, forKey: nameKey(k)) }
         if !e.isEmpty { ud.set(e, forKey: endpointKey(k)) }
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !key.isEmpty { writeKeyFile(k.keyFile, key) }
+        if !key.isEmpty && !k.usesLogin { writeKeyFile(k.keyFile, key) }
         kind = k
         loadProvider(k)
         // 换地址/key 后清旧数据重拉
@@ -363,7 +556,7 @@ final class UsageFetcher: ObservableObject, @unchecked Sendable {
         let ud = UserDefaults.standard
         ud.removeObject(forKey: nameKey(kind))
         ud.removeObject(forKey: endpointKey(kind))
-        try? FileManager.default.removeItem(atPath: kind.keyFile)
+        if !kind.usesLogin { try? FileManager.default.removeItem(atPath: kind.keyFile) }
         loadProvider(kind)
         rolling = nil; weekly = nil; monthly = nil
         fetch()
@@ -497,7 +690,9 @@ struct CatWidget: View {
                     VStack(alignment: .leading, spacing: 3) {
                         meterRow("5h", fetcher.rolling?.percent)
                         meterRow(T("周", "Wk"), fetcher.weekly?.percent)
-                        meterRow(T("月", "Mo"), fetcher.monthly?.percent)
+                        if !fetcher.kind.usesLogin {
+                            meterRow(T("月", "Mo"), fetcher.monthly?.percent)
+                        }
                     }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 } else {
@@ -674,7 +869,10 @@ struct UsageDetailPanel: View {
                 }
                 card(icon: "timer", label: T("5 小时窗口", "5-hour window"), w: fetcher.rolling)
                 card(icon: "calendar", label: T("本周", "This week"), w: fetcher.weekly)
-                card(icon: "chart.bar.fill", label: T("本月", "This month"), w: fetcher.monthly, highlight: true)
+                // Claude / Codex 没有月度额度
+                if !fetcher.kind.usesLogin {
+                    card(icon: "chart.bar.fill", label: T("本月", "This month"), w: fetcher.monthly, highlight: true)
+                }
                 if let m = fetcher.monthly?.percent, m >= 90 {
                     banner(icon: "exclamationmark.triangle.fill",
                            text: T("月额度将用尽，请留意重置时间", "Monthly allowance almost used up — check the reset time"),
@@ -713,38 +911,23 @@ struct UsageDetailPanel: View {
             Picker("", selection: $editKind) {
                 ForEach(ProviderKind.allCases, id: \.self) { Text($0.title).tag($0) }
             }
-            .pickerStyle(.segmented)
+            // 四个选项放分段控件太挤，用下拉菜单
+            .pickerStyle(.menu)
             .labelsHidden()
             .onChange(of: editKind) { k in
                 // 切类型：换成该类型已存的名称 / 地址 / key
                 let ud = UserDefaults.standard
-                let nk = k == .openCode ? "opencodecat.provider.name" : "opencodecat.cc.name"
-                let ek = k == .openCode ? "opencodecat.provider.endpoint" : "opencodecat.cc.endpoint"
-                editName = ud.string(forKey: nk).flatMap { $0.isEmpty ? nil : $0 } ?? k.defaultName
-                editEndpoint = ud.string(forKey: ek).flatMap { $0.isEmpty ? nil : $0 } ?? k.defaultEndpoint
+                editName = ud.string(forKey: fetcher.nameKey(k)).flatMap { $0.isEmpty ? nil : $0 } ?? k.defaultName
+                editEndpoint = ud.string(forKey: fetcher.endpointKey(k)).flatMap { $0.isEmpty ? nil : $0 } ?? k.defaultEndpoint
                 editKey = fetcher.savedKey(for: k)
             }
             settingsField(icon: "tag", title: T("名称", "Name"), placeholder: T("如 OpenCode Go / 某某中转", "e.g. OpenCode Go / my relay"),
                           text: $editName, secure: false)
-            // 默认 SecureField（• 脱敏可直接编辑），点眼睛切明文查看全文
-            settingsField(icon: "key.fill", title: "Key",
-                          placeholder: editKind == .commandCode && !commandCodeCliKey().isEmpty
-                              ? T("留空 = 用 cmd login 的 key", "empty = use the cmd login key") : T("粘贴 key（留空 = 不更换）", "paste key (empty = keep current)"),
-                          text: $editKey, secure: !showKey, trailingInset: 26)
-            .overlay(alignment: .trailing) {
-                Button(action: { showKey.toggle() }) {
-                    Image(systemName: showKey ? "eye.slash" : "eye")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .padding(.trailing, 8)
+            if editKind.usesLogin {
+                loginStatus(editKind)
+            } else {
+                keyAndEndpointFields
             }
-            settingsField(icon: "link", title: editKind == .openCode ? T("用量接口", "Usage endpoint") : T("API 地址", "API address"),
-                          placeholder: editKind == .openCode ? "https://…/v1/usage" : "https://api.commandcode.ai",
-                          text: $editEndpoint, secure: false)
-                .help(editKind == .openCode
-                      ? T("换中转 API 时把它的用量接口地址填这里，须返回 rolling/weekly/monthly 各自的 percent", "For a relay, put its usage URL here; it must return percent for rolling / weekly / monthly")
-                      : T("一般不用改；月度额度按套餐估算（Go/GOAT/Pro/Max/Teams）", "Usually leave as is; monthly allowance is estimated from your plan (Go/GOAT/Pro/Max/Teams)"))
             HStack(spacing: 8) {
                 Button(T("恢复默认", "Reset to default")) { fetcher.resetProvider(); editing = false }
                     .buttonStyle(.borderless).foregroundStyle(.secondary).controlSize(.small)
@@ -767,6 +950,52 @@ struct UsageDetailPanel: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color.primary.opacity(0.05))
         )
+    }
+
+    /// Claude / Codex：不填 key，只显示有没有找到命令行的登录
+    @ViewBuilder
+    private func loginStatus(_ k: ProviderKind) -> some View {
+        let l = cliLogin(k)
+        let name = k == .claude ? "Claude Code" : "Codex"
+        let tool = k == .claude ? "claude" : "codex"
+        let ok = l != nil && l?.expired != true
+        VStack(alignment: .leading, spacing: 3) {
+            Text(l == nil
+                 ? T("没找到 \(name) 的登录：先在终端运行 \(tool) 并登录", "No \(name) login found: run \(tool) in a terminal and sign in")
+                 : (l?.expired == true
+                    ? T("\(name) 登录已过期：在终端运行一次 \(tool) 即可刷新", "\(name) login expired: run \(tool) once in a terminal")
+                    : T("已找到 \(name) 的登录，不用填 key", "Found the \(name) login; no key needed")))
+                .font(.caption.weight(.semibold))
+                .foregroundColor(ok ? .green : .red)
+            Text(T("用的是 \(tool) 命令行自己的登录信息，只读取、不保存、不上传；本程序不会替你刷新登录。",
+                   "Uses the \(tool) CLI's own login: read only, never saved or uploaded. This app never refreshes the login for you."))
+                .font(.caption2).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// OpenCode / Command Code：key + 地址
+    @ViewBuilder
+    private var keyAndEndpointFields: some View {
+            // 默认 SecureField（• 脱敏可直接编辑），点眼睛切明文查看全文
+            settingsField(icon: "key.fill", title: "Key",
+                          placeholder: editKind == .commandCode && !commandCodeCliKey().isEmpty
+                              ? T("留空 = 用 cmd login 的 key", "empty = use the cmd login key") : T("粘贴 key（留空 = 不更换）", "paste key (empty = keep current)"),
+                          text: $editKey, secure: !showKey, trailingInset: 26)
+            .overlay(alignment: .trailing) {
+                Button(action: { showKey.toggle() }) {
+                    Image(systemName: showKey ? "eye.slash" : "eye")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 8)
+            }
+            settingsField(icon: "link", title: editKind == .openCode ? T("用量接口", "Usage endpoint") : T("API 地址", "API address"),
+                          placeholder: editKind == .openCode ? "https://…/v1/usage" : "https://api.commandcode.ai",
+                          text: $editEndpoint, secure: false)
+                .help(editKind == .openCode
+                      ? T("换中转 API 时把它的用量接口地址填这里，须返回 rolling/weekly/monthly 各自的 percent", "For a relay, put its usage URL here; it must return percent for rolling / weekly / monthly")
+                      : T("一般不用改；月度额度按套餐估算（Go/GOAT/Pro/Max/Teams）", "Usually leave as is; monthly allowance is estimated from your plan (Go/GOAT/Pro/Max/Teams)"))
     }
 
     @ViewBuilder
@@ -1215,6 +1444,27 @@ func runSelfTest() -> Int32 {
     check(parseCommandCode(credits: credits, subscriptions: nil)?["weekly"] != nil, "commandcode: subscriptions optional")
     check(parseCommandCode(credits: j(#"{"error":"x"}"#), subscriptions: nil) == nil, "commandcode: bad body -> nil")
     check(errorDetail(j(#"{"error":{"message":"bad key"}}"#)) == "bad key", "error message extracted")
+    // Claude
+    let cl = parseClaude(j(#"{"five_hour":{"utilization":62.0,"resets_at":"2026-12-07T08:07:00Z"},"seven_day":{"utilization":27,"resets_at":null},"seven_day_sonnet":null}"#))
+    check(cl?["rolling"]?.percent == 62 && cl?["rolling"]?.resetsAt == "2026-12-07T08:07:00Z", "claude: five_hour -> 5h")
+    check(cl?["weekly"]?.percent == 27 && cl?["weekly"]?.resetsAt == "", "claude: seven_day -> weekly, null reset ok")
+    check(cl?["monthly"] == nil, "claude: no monthly")
+    check(parseClaude(j(#"{"five_hour":null,"seven_day":null}"#)) == nil, "claude: enterprise (no windows) -> nil")
+    let cred = j(#"{"claudeAiOauth":{"accessToken":" tok ","expiresAt":1700000000000}}"#)
+    check(claudeLoginFromJson(cred, now: Date(timeIntervalSince1970: 1_600_000_000))?.token == "tok", "claude: login token read")
+    check(claudeLoginFromJson(cred, now: Date(timeIntervalSince1970: 1_600_000_000))?.expired == false, "claude: not expired yet")
+    check(claudeLoginFromJson(cred, now: Date(timeIntervalSince1970: 1_800_000_000))?.expired == true, "claude: expired detected")
+    check(claudeLoginFromJson(j(#"{"other":1}"#)) == nil, "claude: no login -> nil")
+    // Codex
+    let cx = parseCodex(j(#"{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":91,"limit_window_seconds":18000,"reset_at":1796600000},"secondary_window":{"used_percent":45,"limit_window_seconds":604800,"reset_at":1796900000}}}"#))
+    check(cx?["rolling"]?.percent == 91 && cx?["weekly"]?.percent == 45, "codex: primary 5h, secondary weekly")
+    check(cx?["rolling"]?.resetsAt.hasPrefix("2026-") == true, "codex: reset_at seconds -> ISO")
+    let cxw = parseCodex(j(#"{"rate_limit":{"primary_window":{"used_percent":30,"limit_window_seconds":604800,"reset_at":1796900000}}}"#))
+    check(cxw?["weekly"]?.percent == 30 && cxw?["rolling"] == nil, "codex: lone weekly window stays weekly")
+    check(parseCodex(j(#"{"rate_limit":null}"#)) == nil, "codex: no rate_limit -> nil")
+    check(codexLoginFromJson(j(#"{"tokens":{"access_token":"a","account_id":"acc-1"}}"#))?.accountId == "acc-1", "codex: login + account id")
+    check(codexLoginFromJson(j(#"{"OPENAI_API_KEY":"sk-x","tokens":null}"#)) == nil, "codex: API-key login -> nil")
+    check(ProviderKind.claude.keyFile == "" && readKeyFile("") == "", "login kinds have no key file")
     // 猫的图片：swift build 产物旁的资源包里要能找到 5 帧
     check(loadCatFrames().count == 5, "cat frames found next to the binary")
     print(fails == 0 ? "selftest passed" : "selftest: \(fails) failed")
