@@ -46,17 +46,19 @@
 
   /* shots */
   .shots {
-    display: flex; flex-direction: column; gap: 48px; align-items: center;
-    max-width: 420px; margin: 0 auto;
-    padding: 32px 24px 8px;
+    display: flex; flex-wrap: wrap; gap: 28px 48px; justify-content: center; align-items: flex-start;
+    max-width: 760px; margin: 24px auto 0;
+    padding: 36px 24px 28px;
+    background: var(--amber-soft); border-radius: 24px;
   }
-  .shot { text-align: center; }
+  .shot { text-align: center; width: 240px; }
   .shot img {
-    width: 260px; height: auto;
+    width: 240px; height: auto; display: block;
     border-radius: 18px;
     border: 1px solid var(--line);
     box-shadow: 0 12px 32px rgba(43,38,32,.12);
   }
+  @media (max-width: 640px) { .shots { margin: 16px 16px 0; } }
   .shot figcaption { margin-top: 12px; color: var(--muted); font-size: .9rem; }
   .shot figcaption b { display: block; color: var(--ink); font-size: 1rem; margin-bottom: 2px; }
 
