@@ -11,8 +11,12 @@ struct UsageWindow: Codable, Equatable {
     var status: String = ""
     var percent: Double = 0
     var resetsAt: String = ""
+    /// 额外说明（如 Command Code 的 "$0.59 / $14.00"），不参与解码
+    var detail: String = ""
 
     enum CodingKeys: String, CodingKey { case status, percent, resetsAt }
+
+    init() {}
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -56,28 +60,137 @@ func parseUsage(_ data: Data) -> [String: UsageWindow]? {
     return nil
 }
 
+// MARK: - Command Code
+
+/// 渠道类型：OpenCode（含任意兼容的中转）/ Command Code
+enum ProviderKind: String, CaseIterable {
+    case openCode = "opencode"
+    case commandCode = "commandcode"
+
+    var title: String { self == .openCode ? "OpenCode" : "Command Code" }
+    var defaultName: String { self == .openCode ? "OpenCode Go" : "Command Code" }
+    var defaultEndpoint: String {
+        self == .openCode ? "https://opencode.ai/zen/go/v1/usage" : "https://api.commandcode.ai"
+    }
+    /// 面板保存的 key 写在这个文件里（600 权限）
+    var keyFile: String {
+        NSHomeDirectory() + (self == .openCode ? "/.opencode-usage-key" : "/.opencodecat-commandcode-key")
+    }
+    var envName: String { self == .openCode ? "OPENCODE_GO_API_KEY" : "COMMANDCODE_API_KEY" }
+}
+
+/// Command Code 各套餐的月额度（美元）。官方接口只给剩余额度，没有上限，
+/// 这张表来自社区工具 cmd-usage（cmduse-core）；不在表里的套餐不显示月度。
+let commandCodePlanCaps: [String: Double] = [
+    "individual-go": 10, "individual-goat": 70, "individual-pro": 80,
+    "individual-max-10": 150, "individual-max-20": 300, "teams-pro": 40,
+]
+
+/// 毫秒时间戳 → ISO 字符串；0 / 过小的值是"没有重置时间"，返回空
+func isoFromEpochMs(_ any: Any?) -> String {
+    let ms: Double?
+    if let d = any as? Double { ms = d } else if let n = any as? NSNumber { ms = n.doubleValue }
+    else if let s = any as? String { ms = Double(s) } else { ms = nil }
+    guard let ms, ms >= 1_000_000_000_000 else { return "" }
+    return ResetsFormat.isoPlain.string(from: Date(timeIntervalSince1970: ms / 1000))
+}
+
+func money(_ v: Double) -> String { String(format: "$%.2f", v) }
+
+/// 解析 Command Code 的 /alpha/billing/credits（必需）和 /alpha/billing/subscriptions（可选）
+/// credits: {"credits":{"monthlyCredits":63.03,...},"windowLimits":{"fiveHour":{"used":0.59,"cap":14,"resetAt":<ms>},"weekly":{...}}}
+/// subscriptions: {"data":{"status":"active","planId":"individual-goat","currentPeriodEnd":"…"}}
+func parseCommandCode(credits: Data, subscriptions: Data?) -> [String: UsageWindow]? {
+    guard let c = try? JSONSerialization.jsonObject(with: credits) as? [String: Any],
+          let cr = c["credits"] as? [String: Any] else { return nil }
+    var out: [String: UsageWindow] = [:]
+    let limits = c["windowLimits"] as? [String: Any] ?? [:]
+    for (src, dst) in [("fiveHour", "rolling"), ("weekly", "weekly")] {
+        guard let w = limits[src] as? [String: Any],
+              let used = (w["used"] as? NSNumber)?.doubleValue,
+              let cap = (w["cap"] as? NSNumber)?.doubleValue, cap > 0 else { continue }
+        var u = UsageWindow()
+        u.percent = used / cap * 100
+        if (w["exceeded"] as? Bool) == true { u.percent = max(u.percent, 100) }
+        u.resetsAt = isoFromEpochMs(w["resetAt"])
+        u.detail = "\(money(used)) / \(money(cap))"
+        out[dst] = u
+    }
+    if let subs = subscriptions,
+       let s = try? JSONSerialization.jsonObject(with: subs) as? [String: Any],
+       let d = s["data"] as? [String: Any],
+       let plan = d["planId"] as? String, let cap = commandCodePlanCaps[plan],
+       let remaining = (cr["monthlyCredits"] as? NSNumber)?.doubleValue {
+        let used = min(max(cap - remaining, 0), cap)
+        var u = UsageWindow()
+        u.percent = used / cap * 100
+        u.resetsAt = d["currentPeriodEnd"] as? String ?? ""
+        u.detail = "\(money(used)) / \(money(cap))"
+        out["monthly"] = u
+    }
+    return out.isEmpty ? nil : out
+}
+
+/// 非 200 回包里的错误说明：{"error":{"message"}} / {"message"} / {"error":"…"}
+func errorDetail(_ data: Data?) -> String? {
+    guard let data, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    if let e = j["error"] as? [String: Any], let m = e["message"] as? String { return m }
+    if let m = j["message"] as? String { return m }
+    return j["error"] as? String
+}
+
+/// 读 Command Code 命令行登录后写的 ~/.commandcode/auth.json（{"apiKey": "…"}）
+func commandCodeCliKey() -> String {
+    let p = NSHomeDirectory() + "/.commandcode/auth.json"
+    guard let d = FileManager.default.contents(atPath: p),
+          let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+          let k = j["apiKey"] as? String else { return "" }
+    return k.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+func readKeyFile(_ path: String) -> String {
+    (try? String(contentsOfFile: path, encoding: .utf8))?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+}
+
+func writeKeyFile(_ path: String, _ key: String) {
+    FileManager.default.createFile(atPath: path, contents: Data(key.utf8),
+                                   attributes: [.posixPermissions: 0o600])
+    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+}
+
 @MainActor
 final class UsageFetcher: ObservableObject, @unchecked Sendable {
-    static let defaultName = "OpenCode Go"
-    static let defaultEndpoint = "https://opencode.ai/zen/go/v1/usage"
-
     @Published var rolling: UsageWindow?
     @Published var weekly: UsageWindow?
     @Published var monthly: UsageWindow?
     @Published var error: String?
     @Published var lastUpdated: Date?
-    /// 渠道名称 / 用量接口地址：详情面板 ⚙ 里可改，换中转 API 时改这里即可
-    @Published var providerName: String = defaultName
-    @Published var endpoint: String = defaultEndpoint
+    /// 渠道类型 / 名称 / 用量接口地址：详情面板 ⚙ 里可改
+    @Published var kind: ProviderKind = .openCode
+    @Published var providerName: String = ProviderKind.openCode.defaultName
+    @Published var endpoint: String = ProviderKind.openCode.defaultEndpoint
 
     private var timer: Timer?
-    private let nameKey = "opencodecat.provider.name"
-    private let endpointKey = "opencodecat.provider.endpoint"
-    private let keyKey = "opencodecat.provider.apikey"
+    /// 每次请求编号：换渠道 / 连点刷新时，晚到的旧回包直接丢掉
+    private var fetchSeq = 0
+    /// 整个程序共用一个会话（以前每 60 秒新建一个且不释放，内存会慢慢涨）
+    private let session: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        cfg.urlCache = nil
+        cfg.timeoutIntervalForRequest = 15
+        return URLSession(configuration: cfg)
+    }()
+    private let kindKey = "opencodecat.provider.kind"
+    private func nameKey(_ k: ProviderKind) -> String { k == .openCode ? "opencodecat.provider.name" : "opencodecat.cc.name" }
+    private func endpointKey(_ k: ProviderKind) -> String { k == .openCode ? "opencodecat.provider.endpoint" : "opencodecat.cc.endpoint" }
 
     init() {
-        if let n = UserDefaults.standard.string(forKey: nameKey), !n.isEmpty { providerName = n }
-        if let e = UserDefaults.standard.string(forKey: endpointKey), !e.isEmpty { endpoint = e }
+        migrateOldKeys()
+        let ud = UserDefaults.standard
+        if let k = ud.string(forKey: kindKey).flatMap(ProviderKind.init(rawValue:)) { kind = k }
+        loadProvider(kind)
         fetch()
         let t = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.fetch() }
@@ -86,119 +199,166 @@ final class UsageFetcher: ObservableObject, @unchecked Sendable {
         timer = t
     }
 
-    /// key 优先级：面板设置 > 环境变量 > 旧 UserDefaults > ~/.opencode-usage-key（600 权限）
-    var apiKey: String {
-        if let s = UserDefaults.standard.string(forKey: keyKey), !s.isEmpty { return s }
-        if let e = ProcessInfo.processInfo.environment["OPENCODE_GO_API_KEY"], !e.isEmpty { return e }
-        if let s = UserDefaults.standard.string(forKey: "opencode-usage.apikey"), !s.isEmpty { return s }
-        let p = NSHomeDirectory() + "/.opencode-usage-key"
-        return (try? String(contentsOfFile: p, encoding: .utf8))?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    /// 旧版本把 key 明文放在偏好设置（plist）里；搬进 600 权限的文件后从偏好设置删掉
+    private func migrateOldKeys() {
+        let ud = UserDefaults.standard
+        for old in ["opencodecat.provider.apikey", "opencode-usage.apikey"] {
+            if let k = ud.string(forKey: old)?.trimmingCharacters(in: .whitespacesAndNewlines), !k.isEmpty,
+               readKeyFile(ProviderKind.openCode.keyFile).isEmpty {
+                writeKeyFile(ProviderKind.openCode.keyFile, k)
+            }
+            ud.removeObject(forKey: old)
+        }
     }
+
+    private func loadProvider(_ k: ProviderKind) {
+        let ud = UserDefaults.standard
+        providerName = ud.string(forKey: nameKey(k)).flatMap { $0.isEmpty ? nil : $0 } ?? k.defaultName
+        endpoint = ud.string(forKey: endpointKey(k)).flatMap { $0.isEmpty ? nil : $0 } ?? k.defaultEndpoint
+    }
+
+    /// 面板里保存过的 key（只读文件，不含环境变量）
+    func savedKey(for k: ProviderKind) -> String { readKeyFile(k.keyFile) }
+
+    /// key 优先级：面板保存的文件 > 环境变量 >（Command Code）命令行登录文件
+    func apiKey(for k: ProviderKind) -> String {
+        let f = readKeyFile(k.keyFile)
+        if !f.isEmpty { return f }
+        if let e = ProcessInfo.processInfo.environment[k.envName], !e.isEmpty { return e }
+        return k == .commandCode ? commandCodeCliKey() : ""
+    }
+    var apiKey: String { apiKey(for: kind) }
 
     var endpointHost: String { URL(string: endpoint)?.host ?? "地址无效" }
 
-    func fetch() {
-        guard var comps = URLComponents(string: endpoint),
-              let scheme = comps.scheme?.lowercased(), ["http", "https"].contains(scheme),
-              let url = {
-                  // 用随机 query 击穿 URLCache / CDN 缓存，旧 96% 不更新多为命中缓存
-                  var q = comps.queryItems ?? []
-                  q.append(URLQueryItem(name: "_t", value: String(Int(Date().timeIntervalSince1970 * 1000))))
-                  comps.queryItems = q
-                  return comps.url
-              }() else {
-            self.error = "接口地址无效：\(endpoint)"
-            self.lastUpdated = Date()
-            return
-        }
-        let key = apiKey
-        guard !key.isEmpty else {
-            self.error = "未找到 key（点详情面板 ⚙ 填写，或写入 ~/.opencode-usage-key）"
-            self.lastUpdated = Date()
-            return
-        }
+    private func request(_ url: URL, key: String) -> URLRequest {
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         req.setValue("no-cache", forHTTPHeaderField: "Pragma")
         req.setValue(UUID().uuidString, forHTTPHeaderField: "X-Request-Nonce")
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        cfg.urlCache = nil
-        cfg.timeoutIntervalForRequest = 15
-        let session = URLSession(configuration: cfg)
-        session.dataTask(with: req) { [weak self] data, resp, err in
+        return req
+    }
+
+    /// 在 URL 后加随机 query 击穿 URLCache / CDN 缓存（旧 96% 不更新多为命中缓存）
+    private func bust(_ s: String) -> URL? {
+        guard var comps = URLComponents(string: s),
+              let scheme = comps.scheme?.lowercased(), ["http", "https"].contains(scheme) else { return nil }
+        var q = comps.queryItems ?? []
+        q.append(URLQueryItem(name: "_t", value: String(Int(Date().timeIntervalSince1970 * 1000))))
+        comps.queryItems = q
+        return comps.url
+    }
+
+    private func fail(_ msg: String) {
+        error = msg
+        lastUpdated = Date()
+    }
+
+    private func httpError(_ data: Data?, _ resp: URLResponse?, _ err: Error?) -> String {
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
+        let base = err?.localizedDescription ?? "HTTP \(code)（\(endpointHost)）"
+        if let d = errorDetail(data) { return "\(base): \(d)" }
+        return base
+    }
+
+    private func apply(_ usage: [String: UsageWindow]) {
+        rolling = usage["rolling"]
+        weekly = usage["weekly"]
+        monthly = usage["monthly"]
+        error = nil
+        lastUpdated = Date()
+    }
+
+    func fetch() {
+        fetchSeq += 1
+        let seq = fetchSeq
+        let key = apiKey
+        guard !key.isEmpty else {
+            fail(kind == .openCode
+                 ? "未找到 key（点详情面板 ⚙ 填写，或写入 ~/.opencode-usage-key）"
+                 : "未找到 key（点详情面板 ⚙ 填写，或先在终端运行 cmd login）")
+            return
+        }
+        let base = endpoint.hasSuffix("/") ? String(endpoint.dropLast()) : endpoint
+        let first = kind == .openCode ? bust(endpoint) : bust(base + "/alpha/billing/credits")
+        guard let url = first else {
+            fail("接口地址无效：\(endpoint)")
+            return
+        }
+        let kindNow = kind
+        session.dataTask(with: request(url, key: key)) { [weak self] data, resp, err in
             Task { @MainActor in
-                guard let self else { return }
-                if let http = resp as? HTTPURLResponse, http.statusCode == 200, let data {
+                guard let self, seq == self.fetchSeq else { return }
+                guard let http = resp as? HTTPURLResponse, http.statusCode == 200, let data else {
+                    self.fail(self.httpError(data, resp, err))
+                    return
+                }
+                if kindNow == .openCode {
                     if let usage = parseUsage(data) {
-                        self.rolling = usage["rolling"]
-                        self.weekly = usage["weekly"]
-                        self.monthly = usage["monthly"]
-                        self.error = nil
+                        self.apply(usage)
                     } else {
                         // 200 但结构对不上，露出原始片段便于排查新回包形状
                         let snippet = String(data: data.prefix(300), encoding: .utf8) ?? ""
-                        self.error = "用量解析失败（\(self.endpointHost)）：\(snippet)"
+                        self.fail("用量解析失败（\(self.endpointHost)）：\(snippet)")
                     }
-                } else {
-                    let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
-                    var detail: String? = nil
-                    if let data, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                        if let e = j["error"] as? [String: Any], let m = e["message"] as? String { detail = m }
-                        else if let m = j["message"] as? String { detail = m }
-                        else if let e = j["error"] as? String { detail = e }
-                    }
-                    let base = err?.localizedDescription ?? "HTTP \(code)（\(self.endpointHost)）"
-                    self.error = detail != nil ? "\(base): \(detail!)" : base
+                    return
                 }
-                self.lastUpdated = Date()
+                // Command Code：再拿一次订阅信息算月度；失败不影响 5 小时 / 周
+                guard let subsURL = self.bust(base + "/alpha/billing/subscriptions") else { return }
+                self.session.dataTask(with: self.request(subsURL, key: key)) { [weak self] sdata, sresp, _ in
+                    let ok = (sresp as? HTTPURLResponse)?.statusCode == 200
+                    Task { @MainActor in
+                        guard let self, seq == self.fetchSeq else { return }
+                        if let usage = parseCommandCode(credits: data, subscriptions: ok ? sdata : nil) {
+                            self.apply(usage)
+                        } else {
+                            let snippet = String(data: data.prefix(300), encoding: .utf8) ?? ""
+                            self.fail("用量解析失败（\(self.endpointHost)）：\(snippet)")
+                        }
+                    }
+                }.resume()
             }
         }.resume()
     }
 
-    /// 面板保存：名称/地址存 UserDefaults；key 非空则同步存 UserDefaults + 写回
-    /// ~/.opencode-usage-key（600），为空则清除面板 key、回落到环境变量/文件
-    func saveProvider(name: String, endpoint: String, key: String) {
+    /// 面板保存：类型/名称/地址存偏好设置；key 非空则写进该类型的 600 文件，
+    /// 为空表示"不更换"（不会把环境变量里的 key 复制进文件）
+    func saveProvider(kind k: ProviderKind, name: String, endpoint: String, key: String) {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let e = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !n.isEmpty {
-            providerName = n
-            UserDefaults.standard.set(n, forKey: nameKey)
-        }
         if !e.isEmpty {
-            guard let u = URL(string: e),
-                  ["http", "https"].contains(u.scheme?.lowercased()) else {
+            guard let u = URL(string: e), ["http", "https"].contains(u.scheme?.lowercased()) else {
                 self.error = "接口地址无效：\(e)"
                 return
             }
-            self.endpoint = e
-            UserDefaults.standard.set(e, forKey: endpointKey)
         }
-        let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !k.isEmpty {
-            UserDefaults.standard.set(k, forKey: keyKey)
-            let p = NSHomeDirectory() + "/.opencode-usage-key"
-            try? k.write(toFile: p, atomically: true, encoding: .utf8)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: p)
-        } else {
-            UserDefaults.standard.removeObject(forKey: keyKey)
-        }
+        let ud = UserDefaults.standard
+        ud.set(k.rawValue, forKey: kindKey)
+        if !n.isEmpty { ud.set(n, forKey: nameKey(k)) }
+        if !e.isEmpty { ud.set(e, forKey: endpointKey(k)) }
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !key.isEmpty { writeKeyFile(k.keyFile, key) }
+        kind = k
+        loadProvider(k)
         // 换地址/key 后清旧数据重拉
         rolling = nil; weekly = nil; monthly = nil
         fetch()
     }
 
+    /// 恢复默认：当前类型的名称 / 地址回到默认，并删掉面板保存的 key 文件
     func resetProvider() {
-        UserDefaults.standard.removeObject(forKey: nameKey)
-        UserDefaults.standard.removeObject(forKey: endpointKey)
-        UserDefaults.standard.removeObject(forKey: keyKey)
-        providerName = Self.defaultName
-        endpoint = Self.defaultEndpoint
+        let ud = UserDefaults.standard
+        ud.removeObject(forKey: nameKey(kind))
+        ud.removeObject(forKey: endpointKey(kind))
+        try? FileManager.default.removeItem(atPath: kind.keyFile)
+        loadProvider(kind)
         rolling = nil; weekly = nil; monthly = nil
         fetch()
     }
+
+    /// 浮标上那个大数字：有月度看月度，没有就看周 / 5 小时
+    var headline: UsageWindow? { monthly ?? weekly ?? rolling }
 }
 
 func levelColor(_ p: Double) -> Color {
@@ -260,8 +420,16 @@ func loadCatFrames() -> [NSImage] {
     for i in 0...4 {
         let exe = CommandLine.arguments.first ?? ""
         let dir = (exe as NSString).deletingLastPathComponent
-        for path in ["\(dir)/frame\(i).png", "\(dir)/CatFrames/frame\(i).png",
-                     "\(dir)/../Resources/frame\(i).png"] {
+        // .app 里在 Contents/Resources；swift run / swift build 时在 SwiftPM 生成的资源包里
+        var paths = ["\(dir)/frame\(i).png", "\(dir)/CatFrames/frame\(i).png",
+                     "\(dir)/../Resources/frame\(i).png"]
+        let bundles = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".bundle") }
+        for b in bundles {
+            paths.append("\(dir)/\(b)/CatFrames/frame\(i).png")
+            paths.append("\(dir)/\(b)/Contents/Resources/CatFrames/frame\(i).png")
+        }
+        if let r = Bundle.main.resourcePath { paths.append("\(r)/frame\(i).png") }
+        for path in paths {
             if let img = NSImage(contentsOfFile: path) { out.append(img); break }
         }
     }
@@ -283,7 +451,7 @@ struct CatWidget: View {
     /// 拖动总位移（SwiftUI global 坐标，y 向下为正）；Controller 按鼠标抓取偏移做绝对定位
     var onDragStarted: () -> Void
     var onDragChanged: (CGSize) -> Void
-    var onDragEnded: () -> Void
+    var onDragEnded: (Bool) -> Void
 
     @State private var hover = false
     @State private var frameIndex = 0
@@ -315,16 +483,16 @@ struct CatWidget: View {
                 } else {
                     // 常态两行：上为剩余天数（区间色），下为月度百分比（用量色）
                     VStack(alignment: .trailing, spacing: 1) {
-                        if let days = resetsDays(fetcher.monthly) {
+                        if let days = resetsDays(fetcher.headline) {
                             Text("剩\(days)天")
                                 .font(.system(size: 11, weight: .medium, design: .rounded))
                                 .foregroundColor(resetsDaysColor(days))
-                        } else if fetcher.error != nil || fetcher.monthly != nil {
+                        } else if fetcher.error != nil || fetcher.headline != nil {
                             Text("?天")
                                 .font(.system(size: 11, weight: .medium, design: .rounded))
                                 .foregroundStyle(.secondary)
                         }
-                        if let m = fetcher.monthly?.percent {
+                        if let m = fetcher.headline?.percent {
                             Text((m >= 90 ? "⚠ " : "") + "\(Int(m))%")
                                 .font(.system(size: 13, weight: .bold, design: .rounded))
                                 .foregroundColor(levelColor(m))
@@ -378,7 +546,10 @@ struct CatWidget: View {
                 }
                 .onEnded { _ in
                     dragging = false
-                    onDragEnded()
+                    // 鼠标还停在猫上就保持展开尺寸，否则展开内容会被小窗口切掉
+                    onDragEnded(hover)
+                    // 拖完清掉位移记录：否则下一次真正的单击会被当成"刚拖完"吞掉
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { dragMoved = 0 }
                 }
         )
         .onReceive(animTick) { _ in
@@ -408,7 +579,7 @@ struct CatWidget: View {
                     Capsule().fill(.black.opacity(0.08))
                         .frame(width: 44, height: 6)
                     Capsule().fill(levelColor(p))
-                        .frame(width: max(3, 44 * p / 100), height: 6)
+                        .frame(width: max(3, 44 * min(p, 100) / 100), height: 6)
                 }
                 Text("\(Int(p))%").font(.caption2.bold()).foregroundColor(levelColor(p))
             } else {
@@ -427,6 +598,7 @@ struct UsageDetailPanel: View {
 
     /// ⚙ 设置态：可改名称 / key / 用量接口地址（换中转时改这里）
     @State private var editing = false
+    @State private var editKind: ProviderKind = .openCode
     @State private var editName = ""
     @State private var editEndpoint = ""
     @State private var editKey = ""
@@ -446,10 +618,12 @@ struct UsageDetailPanel: View {
                 Spacer()
                 Button(action: {
                     if !editing {
+                        editKind = fetcher.kind
                         editName = fetcher.providerName
                         editEndpoint = fetcher.endpoint
-                        // 预填 key（脱敏显示），留空则不更换
-                        editKey = fetcher.apiKey
+                        // 只预填面板保存过的 key（脱敏显示）；环境变量 / 命令行登录的 key 不预填，
+                        // 否则一点保存就会被复制进文件。留空 = 不更换
+                        editKey = fetcher.savedKey(for: fetcher.kind)
                         showKey = false
                     }
                     editing.toggle()
@@ -509,11 +683,26 @@ struct UsageDetailPanel: View {
     private var settingsCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("渠道设置").font(.subheadline.weight(.semibold))
+            Picker("", selection: $editKind) {
+                ForEach(ProviderKind.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .onChange(of: editKind) { k in
+                // 切类型：换成该类型已存的名称 / 地址 / key
+                let ud = UserDefaults.standard
+                let nk = k == .openCode ? "opencodecat.provider.name" : "opencodecat.cc.name"
+                let ek = k == .openCode ? "opencodecat.provider.endpoint" : "opencodecat.cc.endpoint"
+                editName = ud.string(forKey: nk).flatMap { $0.isEmpty ? nil : $0 } ?? k.defaultName
+                editEndpoint = ud.string(forKey: ek).flatMap { $0.isEmpty ? nil : $0 } ?? k.defaultEndpoint
+                editKey = fetcher.savedKey(for: k)
+            }
             settingsField(icon: "tag", title: "名称", placeholder: "如 OpenCode Go / 某某中转",
                           text: $editName, secure: false)
             // 默认 SecureField（• 脱敏可直接编辑），点眼睛切明文查看全文
             settingsField(icon: "key.fill", title: "Key",
-                          placeholder: "粘贴 key",
+                          placeholder: editKind == .commandCode && !commandCodeCliKey().isEmpty
+                              ? "留空 = 用 cmd login 的 key" : "粘贴 key（留空 = 不更换）",
                           text: $editKey, secure: !showKey, trailingInset: 26)
             .overlay(alignment: .trailing) {
                 Button(action: { showKey.toggle() }) {
@@ -523,9 +712,12 @@ struct UsageDetailPanel: View {
                 .buttonStyle(.plain)
                 .padding(.trailing, 8)
             }
-            settingsField(icon: "link", title: "用量接口", placeholder: "https://…/v1/usage",
+            settingsField(icon: "link", title: editKind == .openCode ? "用量接口" : "API 地址",
+                          placeholder: editKind == .openCode ? "https://…/v1/usage" : "https://api.commandcode.ai",
                           text: $editEndpoint, secure: false)
-                .help("换中转 API 时把它的用量接口地址填这里，须返回 rolling/weekly/monthly 各自的 percent")
+                .help(editKind == .openCode
+                      ? "换中转 API 时把它的用量接口地址填这里，须返回 rolling/weekly/monthly 各自的 percent"
+                      : "一般不用改；月度额度按套餐估算（Go/GOAT/Pro/Max/Teams）")
             HStack(spacing: 8) {
                 Button("恢复默认") { fetcher.resetProvider(); editing = false }
                     .buttonStyle(.borderless).foregroundStyle(.secondary).controlSize(.small)
@@ -533,11 +725,12 @@ struct UsageDetailPanel: View {
                 Button("取消") { editing = false }
                     .buttonStyle(.borderless).controlSize(.small)
                 Button("保存") {
-                    fetcher.saveProvider(name: editName, endpoint: editEndpoint, key: editKey)
+                    fetcher.saveProvider(kind: editKind, name: editName, endpoint: editEndpoint, key: editKey)
                     editing = false
                 }
                 .buttonStyle(.borderedProminent).controlSize(.small)
-                .disabled(editName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                .disabled(editKind == fetcher.kind
+                          && editName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                           && editEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                           && editKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -577,6 +770,9 @@ struct UsageDetailPanel: View {
             HStack(spacing: 5) {
                 Image(systemName: icon).font(.caption).foregroundStyle(.secondary)
                 Text(label).font(.subheadline.weight(.semibold))
+                if let d = w?.detail, !d.isEmpty {
+                    Text(d).font(.caption2).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Text(resetsText(w)).font(.caption2).foregroundStyle(.secondary)
                 Text(w.map { "\(Int($0.percent))%" } ?? "?")
@@ -658,6 +854,8 @@ final class FloatController: NSObject {
     /// 拖拽起始窗口原点 + 拖拽中标记（拖拽时锁 hover 缩放，避免窗口尺寸跳变吃掉位移）
     private var dragStartOrigin: NSPoint?
     private var dragging = false
+    /// 悬停展开前的窗口原点；展开期间不把临时位置存下来
+    private var restoreOrigin: NSPoint?
 
     func setup(fetcher: UsageFetcher) {
         self.fetcher = fetcher
@@ -674,7 +872,7 @@ final class FloatController: NSObject {
             onHoverSize: { [weak self] h in self?.setHover(h) },
             onDragStarted: { [weak self] in self?.dragStarted() },
             onDragChanged: { [weak self] t in self?.dragChanged(translation: t) },
-            onDragEnded: { [weak self] in self?.dragEnded() }
+            onDragEnded: { [weak self] h in self?.dragEnded(hovering: h) }
         )
         let hosting = NSHostingView(rootView: root)
         hosting.setFrameSize(normalSize)
@@ -749,6 +947,7 @@ final class FloatController: NSObject {
     }
 
     @objc private func savePos(_ note: Notification) {
+        if restoreOrigin != nil || dragging { return }
         let o = widgetWin.frame.origin
         UserDefaults.standard.set("\(o.x),\(o.y)", forKey: posKey)
     }
@@ -763,6 +962,13 @@ final class FloatController: NSObject {
         // 同尺寸重复调用直接跳过
         let want = h ? hoverSize : normalSize
         if widgetWin.frame.size == want { return }
+        // 缩回：回到展开前的原位（展开时为了不出屏可能被往左/往上推过）
+        if !h, let o = restoreOrigin {
+            restoreOrigin = nil
+            widgetWin.setFrame(NSRect(origin: o, size: want), display: true, animate: false)
+            return
+        }
+        if h { restoreOrigin = widgetWin.frame.origin }
         var f = widgetWin.frame
         let topLeft = NSPoint(x: f.minX, y: f.maxY)
         f.size = NSSize(width: want.width, height: want.height)
@@ -781,6 +987,7 @@ final class FloatController: NSObject {
     /// 拖拽开始：按当前鼠标位置重新抓取偏移
     private func dragStarted() {
         dragging = true
+        restoreOrigin = nil
         let mouse = NSEvent.mouseLocation
         let f = widgetWin.frame
         grabOffset = NSPoint(x: mouse.x - f.minX, y: mouse.y - f.minY)
@@ -813,13 +1020,15 @@ final class FloatController: NSObject {
         widgetWin.setFrameOrigin(o)
     }
 
-    private func dragEnded() {
+    private func dragEnded(hovering: Bool) {
         dragging = false
         dragStartOrigin = nil
         grabOffset = .zero
-        // 拖完对齐一次窗口尺寸
+        // 先按常态尺寸记住位置，再按鼠标是否还在猫上决定展开与否
+        restoreOrigin = nil
         setHover(false)
         persistPos()
+        if hovering { setHover(true) }
     }
 
     private func persistPos() {
@@ -828,6 +1037,7 @@ final class FloatController: NSObject {
     }
 
     private func resetPosition() {
+        restoreOrigin = nil
         UserDefaults.standard.removeObject(forKey: posKey)
         placeTopRight(widgetWin)
     }
@@ -945,9 +1155,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+// MARK: - Self-test（CI 跑：OpenCodeCat --selftest，不开窗口）
+
+func runSelfTest() -> Int32 {
+    var fails = 0
+    func check(_ ok: Bool, _ name: String) {
+        print((ok ? "ok   " : "FAIL ") + name)
+        if !ok { fails += 1 }
+    }
+    let j = { (s: String) in Data(s.utf8) }
+    // OpenCode / 中转回包形状
+    let a = parseUsage(j(#"{"usage":{"rolling":{"percent":12},"weekly":{"percent":"45%"},"monthly":{"percent":0.96,"resetsAt":"2026-12-31T00:00:00Z"}}}"#))
+    check(a?["rolling"]?.percent == 12, "opencode: integer percent")
+    check(a?["weekly"]?.percent == 45, "opencode: string percent")
+    check(abs((a?["monthly"]?.percent ?? 0) - 96) < 0.001, "opencode: 0-1 fraction becomes 0-100")
+    check(parseUsage(j(#"{"data":{"usage":{"monthly":{"percent":1}}}}"#))?["monthly"]?.percent == 1, "opencode: data.usage, 1 stays 1%")
+    check(parseUsage(j(#"{"weekly":{"percent":5}}"#))?["weekly"]?.percent == 5, "opencode: top-level windows")
+    check(parseUsage(j(#"{"hello":1}"#)) == nil, "opencode: unknown shape -> nil")
+    // Command Code
+    let credits = j(#"{"credits":{"monthlyCredits":63.03,"purchasedCredits":0,"freeCredits":0},"windowLimits":{"fiveHour":{"used":0.59,"cap":14,"exceeded":false,"resetAt":1796600000000},"weekly":{"used":35,"cap":35,"exceeded":true,"resetAt":0}}}"#)
+    let subs = j(#"{"data":{"status":"active","planId":"individual-goat","currentPeriodStart":"2026-11-27T00:00:00.000Z","currentPeriodEnd":"2026-12-27T00:00:00.000Z"}}"#)
+    let c = parseCommandCode(credits: credits, subscriptions: subs)
+    check(abs((c?["rolling"]?.percent ?? 0) - 0.59 / 14 * 100) < 0.001, "commandcode: 5h percent = used / cap")
+    check(c?["rolling"]?.detail == "$0.59 / $14.00", "commandcode: 5h dollars")
+    check(c?["rolling"]?.resetsAt.hasPrefix("2026-") == true, "commandcode: epoch ms -> ISO")
+    check(c?["weekly"]?.percent == 100 && c?["weekly"]?.resetsAt == "", "commandcode: exceeded = 100%, resetAt 0 = none")
+    check(abs((c?["monthly"]?.percent ?? 0) - (70 - 63.03) / 70 * 100) < 0.001, "commandcode: monthly from GOAT cap $70")
+    check(resetsDays(c?["monthly"]) != nil || Date() > ResetsFormat.iso.date(from: "2026-12-27T00:00:00.000Z")!, "commandcode: period end parses")
+    let noPlan = parseCommandCode(credits: credits, subscriptions: j(#"{"data":{"planId":"individual-provider"}}"#))
+    check(noPlan?["monthly"] == nil && noPlan?["rolling"] != nil, "commandcode: unknown plan -> no monthly, windows kept")
+    check(parseCommandCode(credits: credits, subscriptions: nil)?["weekly"] != nil, "commandcode: subscriptions optional")
+    check(parseCommandCode(credits: j(#"{"error":"x"}"#), subscriptions: nil) == nil, "commandcode: bad body -> nil")
+    check(errorDetail(j(#"{"error":{"message":"bad key"}}"#)) == "bad key", "error message extracted")
+    // 猫的图片：swift build 产物旁的资源包里要能找到 5 帧
+    check(loadCatFrames().count == 5, "cat frames found next to the binary")
+    print(fails == 0 ? "selftest passed" : "selftest: \(fails) failed")
+    return fails == 0 ? 0 : 1
+}
+
 @main
 struct OpenCodeCatApp {
     static func main() {
+        if CommandLine.arguments.contains("--selftest") { exit(runSelfTest()) }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
