@@ -60,6 +60,18 @@ func parseUsage(_ data: Data) -> [String: UsageWindow]? {
     return nil
 }
 
+// MARK: - Language
+
+/// 界面语言：T("中文", "English")。存在偏好设置 opencodecat.lang；没设过就跟系统语言
+enum Lang {
+    nonisolated(unsafe) static var en: Bool = {
+        if let v = UserDefaults.standard.string(forKey: "opencodecat.lang") { return v == "en" }
+        return !(Locale.preferredLanguages.first ?? "en").hasPrefix("zh")
+    }()
+}
+
+func T(_ zh: String, _ en: String) -> String { Lang.en ? en : zh }
+
 // MARK: - Command Code
 
 /// 渠道类型：OpenCode（含任意兼容的中转）/ Command Code
@@ -229,7 +241,7 @@ final class UsageFetcher: ObservableObject, @unchecked Sendable {
     }
     var apiKey: String { apiKey(for: kind) }
 
-    var endpointHost: String { URL(string: endpoint)?.host ?? "地址无效" }
+    var endpointHost: String { URL(string: endpoint)?.host ?? T("地址无效", "invalid address") }
 
     private func request(_ url: URL, key: String) -> URLRequest {
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
@@ -257,7 +269,7 @@ final class UsageFetcher: ObservableObject, @unchecked Sendable {
 
     private func httpError(_ data: Data?, _ resp: URLResponse?, _ err: Error?) -> String {
         let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
-        let base = err?.localizedDescription ?? "HTTP \(code)（\(endpointHost)）"
+        let base = err?.localizedDescription ?? "HTTP \(code)" + T("（\(endpointHost)）", " (\(endpointHost))")
         if let d = errorDetail(data) { return "\(base): \(d)" }
         return base
     }
@@ -276,14 +288,14 @@ final class UsageFetcher: ObservableObject, @unchecked Sendable {
         let key = apiKey
         guard !key.isEmpty else {
             fail(kind == .openCode
-                 ? "未找到 key（点详情面板 ⚙ 填写，或写入 ~/.opencode-usage-key）"
-                 : "未找到 key（点详情面板 ⚙ 填写，或先在终端运行 cmd login）")
+                 ? T("未找到 key（点详情面板 ⚙ 填写，或写入 ~/.opencode-usage-key）", "No key found (click ⚙ in the panel, or write it to ~/.opencode-usage-key)")
+                 : T("未找到 key（点详情面板 ⚙ 填写，或先在终端运行 cmd login）", "No key found (click ⚙ in the panel, or run cmd login in a terminal first)"))
             return
         }
         let base = endpoint.hasSuffix("/") ? String(endpoint.dropLast()) : endpoint
         let first = kind == .openCode ? bust(endpoint) : bust(base + "/alpha/billing/credits")
         guard let url = first else {
-            fail("接口地址无效：\(endpoint)")
+            fail(T("接口地址无效：", "Invalid address: ") + endpoint)
             return
         }
         let kindNow = kind
@@ -300,7 +312,7 @@ final class UsageFetcher: ObservableObject, @unchecked Sendable {
                     } else {
                         // 200 但结构对不上，露出原始片段便于排查新回包形状
                         let snippet = String(data: data.prefix(300), encoding: .utf8) ?? ""
-                        self.fail("用量解析失败（\(self.endpointHost)）：\(snippet)")
+                        self.fail(T("用量解析失败（\(self.endpointHost)）：", "Could not read usage (\(self.endpointHost)): ") + snippet)
                     }
                     return
                 }
@@ -314,7 +326,7 @@ final class UsageFetcher: ObservableObject, @unchecked Sendable {
                             self.apply(usage)
                         } else {
                             let snippet = String(data: data.prefix(300), encoding: .utf8) ?? ""
-                            self.fail("用量解析失败（\(self.endpointHost)）：\(snippet)")
+                            self.fail(T("用量解析失败（\(self.endpointHost)）：", "Could not read usage (\(self.endpointHost)): ") + snippet)
                         }
                     }
                 }.resume()
@@ -329,7 +341,7 @@ final class UsageFetcher: ObservableObject, @unchecked Sendable {
         let e = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         if !e.isEmpty {
             guard let u = URL(string: e), ["http", "https"].contains(u.scheme?.lowercased()) else {
-                self.error = "接口地址无效：\(e)"
+                self.error = T("接口地址无效：", "Invalid address: ") + e
                 return
             }
         }
@@ -355,6 +367,14 @@ final class UsageFetcher: ObservableObject, @unchecked Sendable {
         loadProvider(kind)
         rolling = nil; weekly = nil; monthly = nil
         fetch()
+    }
+
+    /// 语言切换：改 Lang.en 并发布一次变化，让浮标和面板重画
+    @Published var english: Bool = Lang.en
+    func toggleLanguage() {
+        Lang.en.toggle()
+        UserDefaults.standard.set(Lang.en ? "en" : "zh", forKey: "opencodecat.lang")
+        english = Lang.en
     }
 
     /// 浮标上那个大数字：有月度看月度，没有就看周 / 5 小时
@@ -392,7 +412,7 @@ func resetsText(_ w: UsageWindow?) -> String {
         ?? ResetsFormat.isoPlain.date(from: w.resetsAt) else { return "?" }
     let abs = ResetsFormat.day.string(from: d)
     let days = Int(d.timeIntervalSinceNow / 86400)
-    if days > 0 { return "\(abs) · 剩\(days)天" }
+    if days > 0 { return abs + T(" · 剩\(days)天", " · \(days)d left") }
     return abs
 }
 
@@ -476,19 +496,19 @@ struct CatWidget: View {
                 if effectiveHover {
                     VStack(alignment: .leading, spacing: 3) {
                         meterRow("5h", fetcher.rolling?.percent)
-                        meterRow("周", fetcher.weekly?.percent)
-                        meterRow("月", fetcher.monthly?.percent)
+                        meterRow(T("周", "Wk"), fetcher.weekly?.percent)
+                        meterRow(T("月", "Mo"), fetcher.monthly?.percent)
                     }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 } else {
                     // 常态两行：上为剩余天数（区间色），下为月度百分比（用量色）
                     VStack(alignment: .trailing, spacing: 1) {
                         if let days = resetsDays(fetcher.headline) {
-                            Text("剩\(days)天")
+                            Text(T("剩\(days)天", "\(days)d left"))
                                 .font(.system(size: 11, weight: .medium, design: .rounded))
                                 .foregroundColor(resetsDaysColor(days))
                         } else if fetcher.error != nil || fetcher.headline != nil {
-                            Text("?天")
+                            Text(T("?天", "? d"))
                                 .font(.system(size: 11, weight: .medium, design: .rounded))
                                 .foregroundStyle(.secondary)
                         }
@@ -518,7 +538,7 @@ struct CatWidget: View {
                 }
                 .buttonStyle(.plain)
                 .offset(x: -2, y: 2)
-                .help("关闭浮标（退出程序）")
+                .help(T("关闭浮标（退出程序）", "Close the cat (quit)"))
                 .transition(.opacity)
             }
         }
@@ -556,12 +576,13 @@ struct CatWidget: View {
             if !frames.isEmpty { frameIndex = (frameIndex + 1) % frames.count }
         }
         .contextMenu {
-            Button("显示 / 隐藏详情面板") { onTap() }
-            Button("立即刷新") { onRefresh() }
-            Button("放回右上角") { onResetPosition() }
-            Button("隐藏浮标（可再开启）") { onHide() }
+            Button(T("显示 / 隐藏详情面板", "Show / hide details")) { onTap() }
+            Button(T("立即刷新", "Refresh now")) { onRefresh() }
+            Button(T("放回右上角", "Move back to top right")) { onResetPosition() }
+            Button(T("English", "中文")) { fetcher.toggleLanguage() }
+            Button(T("隐藏浮标（可再开启）", "Hide the cat")) { onHide() }
             Divider()
-            Button("关闭浮标（退出）") { onQuit() }
+            Button(T("关闭浮标（退出）", "Close the cat (quit)")) { onQuit() }
         }
     }
 
@@ -613,9 +634,15 @@ struct UsageDetailPanel: View {
                     .background(Circle().fill(.white.opacity(0.5)))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(fetcher.providerName).font(.headline)
-                    Text("\(fetcher.endpointHost) · 每 60 秒刷新").font(.caption2).foregroundStyle(.secondary)
+                    Text(fetcher.endpointHost + T(" · 每 60 秒刷新", " · every 60 s")).font(.caption2).foregroundStyle(.secondary)
                 }
                 Spacer()
+                Button(action: { editing = false; fetcher.toggleLanguage() }) {
+                    Text(T("EN", "中文")).font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(T("Switch to English", "切换到中文"))
                 Button(action: {
                     if !editing {
                         editKind = fetcher.kind
@@ -633,7 +660,7 @@ struct UsageDetailPanel: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help("设置：名称 / key / 接口地址")
+                .help(T("设置：类型 / 名称 / key / 接口地址", "Settings: type / name / key / address"))
                 Circle()
                     .fill(fetcher.error != nil ? .red : .green)
                     .frame(width: 8, height: 8)
@@ -645,25 +672,25 @@ struct UsageDetailPanel: View {
                 if let e = fetcher.error {
                     banner(icon: "wifi.exclamationmark", text: e, tint: .red)
                 }
-                card(icon: "timer", label: "5 小时窗口", w: fetcher.rolling)
-                card(icon: "calendar", label: "本周", w: fetcher.weekly)
-                card(icon: "chart.bar.fill", label: "本月", w: fetcher.monthly, highlight: true)
+                card(icon: "timer", label: T("5 小时窗口", "5-hour window"), w: fetcher.rolling)
+                card(icon: "calendar", label: T("本周", "This week"), w: fetcher.weekly)
+                card(icon: "chart.bar.fill", label: T("本月", "This month"), w: fetcher.monthly, highlight: true)
                 if let m = fetcher.monthly?.percent, m >= 90 {
                     banner(icon: "exclamationmark.triangle.fill",
-                           text: "月额度将用尽，请留意重置时间",
+                           text: T("月额度将用尽，请留意重置时间", "Monthly allowance almost used up — check the reset time"),
                            tint: .red)
                 }
             }
             HStack {
-                Text("更新于 \(fetcher.lastUpdated.map { DateFormatter.localizedString(from: $0, dateStyle: .none, timeStyle: .short) } ?? "-")")
+                Text(T("更新于 ", "Updated ") + "\(fetcher.lastUpdated.map { DateFormatter.localizedString(from: $0, dateStyle: .none, timeStyle: .short) } ?? "-")")
                     .font(.caption2).foregroundStyle(.secondary)
                 Spacer()
             }
             HStack {
-                Button("立即刷新") { onRefresh() }
+                Button(T("立即刷新", "Refresh now")) { onRefresh() }
                     .buttonStyle(.bordered).controlSize(.small)
                 Spacer()
-                Button("退出") { onQuit() }
+                Button(T("退出", "Quit")) { onQuit() }
                     .buttonStyle(.borderless).foregroundStyle(.secondary)
             }
         }
@@ -682,7 +709,7 @@ struct UsageDetailPanel: View {
     @ViewBuilder
     private var settingsCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("渠道设置").font(.subheadline.weight(.semibold))
+            Text(T("渠道设置", "Provider settings")).font(.subheadline.weight(.semibold))
             Picker("", selection: $editKind) {
                 ForEach(ProviderKind.allCases, id: \.self) { Text($0.title).tag($0) }
             }
@@ -697,12 +724,12 @@ struct UsageDetailPanel: View {
                 editEndpoint = ud.string(forKey: ek).flatMap { $0.isEmpty ? nil : $0 } ?? k.defaultEndpoint
                 editKey = fetcher.savedKey(for: k)
             }
-            settingsField(icon: "tag", title: "名称", placeholder: "如 OpenCode Go / 某某中转",
+            settingsField(icon: "tag", title: T("名称", "Name"), placeholder: T("如 OpenCode Go / 某某中转", "e.g. OpenCode Go / my relay"),
                           text: $editName, secure: false)
             // 默认 SecureField（• 脱敏可直接编辑），点眼睛切明文查看全文
             settingsField(icon: "key.fill", title: "Key",
                           placeholder: editKind == .commandCode && !commandCodeCliKey().isEmpty
-                              ? "留空 = 用 cmd login 的 key" : "粘贴 key（留空 = 不更换）",
+                              ? T("留空 = 用 cmd login 的 key", "empty = use the cmd login key") : T("粘贴 key（留空 = 不更换）", "paste key (empty = keep current)"),
                           text: $editKey, secure: !showKey, trailingInset: 26)
             .overlay(alignment: .trailing) {
                 Button(action: { showKey.toggle() }) {
@@ -712,19 +739,19 @@ struct UsageDetailPanel: View {
                 .buttonStyle(.plain)
                 .padding(.trailing, 8)
             }
-            settingsField(icon: "link", title: editKind == .openCode ? "用量接口" : "API 地址",
+            settingsField(icon: "link", title: editKind == .openCode ? T("用量接口", "Usage endpoint") : T("API 地址", "API address"),
                           placeholder: editKind == .openCode ? "https://…/v1/usage" : "https://api.commandcode.ai",
                           text: $editEndpoint, secure: false)
                 .help(editKind == .openCode
-                      ? "换中转 API 时把它的用量接口地址填这里，须返回 rolling/weekly/monthly 各自的 percent"
-                      : "一般不用改；月度额度按套餐估算（Go/GOAT/Pro/Max/Teams）")
+                      ? T("换中转 API 时把它的用量接口地址填这里，须返回 rolling/weekly/monthly 各自的 percent", "For a relay, put its usage URL here; it must return percent for rolling / weekly / monthly")
+                      : T("一般不用改；月度额度按套餐估算（Go/GOAT/Pro/Max/Teams）", "Usually leave as is; monthly allowance is estimated from your plan (Go/GOAT/Pro/Max/Teams)"))
             HStack(spacing: 8) {
-                Button("恢复默认") { fetcher.resetProvider(); editing = false }
+                Button(T("恢复默认", "Reset to default")) { fetcher.resetProvider(); editing = false }
                     .buttonStyle(.borderless).foregroundStyle(.secondary).controlSize(.small)
                 Spacer()
-                Button("取消") { editing = false }
+                Button(T("取消", "Cancel")) { editing = false }
                     .buttonStyle(.borderless).controlSize(.small)
-                Button("保存") {
+                Button(T("保存", "Save")) {
                     fetcher.saveProvider(kind: editKind, name: editName, endpoint: editEndpoint, key: editKey)
                     editing = false
                 }
