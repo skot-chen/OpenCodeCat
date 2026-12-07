@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS(.v13)],
     targets: [
         .executableTarget(
-            name: "OpenCodeCat",
+            name: "UsageCat",
             path: "Sources/opencode-usage-widget",
             resources: [.copy("CatFrames")],
             swiftSettings: [.define("SWIFT_PACKAGE")]

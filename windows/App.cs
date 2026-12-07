@@ -1,4 +1,4 @@
-// OpenCodeCat for Windows — UI: the floating cat, the detail panel, the tray icon.
+// UsageCat (formerly OpenCodeCat) for Windows — UI: the floating cat, the detail panel, the tray icon.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -24,8 +24,8 @@ namespace OpenCodeCat
     public static class AppInfo
     {
         // the product name lives here only
-        public const string Name = "OpenCodeCat";
-        public const string Version = "1.1.0";
+        public const string Name = "UsageCat";
+        public const string Version = "1.2.0";
     }
 
     // ================= data + fetching =================
@@ -79,10 +79,17 @@ namespace OpenCodeCat
             return url + (url.Contains("?") ? "&" : "?") + "_t=" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         }
 
-        static async Task<Tuple<int, string>> Get(string url, string key)
+        static async Task<Tuple<int, string>> Get(string url, string key, ProviderKind kind, Login login)
         {
             HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, Bust(url));
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            if (kind == ProviderKind.Claude) req.Headers.TryAddWithoutValidation("anthropic-beta", "oauth-2025-04-20");
+            if (kind == ProviderKind.Codex)
+            {
+                req.Headers.TryAddWithoutValidation("User-Agent", "codex-cli");
+                req.Headers.TryAddWithoutValidation("OAI-Product-Sku", "codex");
+                if (login != null && login.AccountId != null) req.Headers.TryAddWithoutValidation("ChatGPT-Account-ID", login.AccountId);
+            }
             req.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
             using (HttpResponseMessage r = await Http.SendAsync(req).ConfigureAwait(true))
             {
@@ -93,6 +100,10 @@ namespace OpenCodeCat
 
         string HttpError(int code, string body)
         {
+            if (code == 401 && Kind == ProviderKind.Claude)
+                return L.T("Claude 登录已失效：在终端运行一次 claude 即可刷新", "Claude login expired: run claude once in a terminal to refresh it");
+            if (code == 401 && Kind == ProviderKind.Codex)
+                return L.T("Codex 登录已失效：在终端运行一次 codex 即可刷新", "Codex login expired: run codex once in a terminal to refresh it");
             string d = Core.ErrorDetail(body);
             string b = "HTTP " + code + L.T("（", " (") + Host + L.T("）", ")");
             return d != null ? b + ": " + d : b;
@@ -102,7 +113,24 @@ namespace OpenCodeCat
         {
             int my = ++seq;
             ProviderKind kind = Kind;
-            string key = Core.ApiKey(kind);
+            Login login = kind == ProviderKind.Claude ? Core.ClaudeLogin() : kind == ProviderKind.Codex ? Core.CodexLogin() : null;
+            if (kind == ProviderKind.Claude && login == null)
+            {
+                Fail(L.T("没找到 Claude Code 登录：先在终端运行 claude 并登录", "No Claude Code login found: run claude in a terminal and sign in"));
+                return;
+            }
+            if (kind == ProviderKind.Codex && login == null)
+            {
+                Fail(L.T("没找到 Codex 登录：先在终端运行 codex 并用 ChatGPT 账号登录", "No Codex login found: run codex in a terminal and sign in with ChatGPT"));
+                return;
+            }
+            if (login != null && login.Expired)
+            {
+                // never refresh the token ourselves: that would replace the CLI's own login
+                Fail(L.T("Claude 登录已过期：在终端运行一次 claude 即可刷新", "Claude login expired: run claude once in a terminal to refresh it"));
+                return;
+            }
+            string key = login != null ? login.Token : Core.ApiKey(kind);
             if (key.Length == 0)
             {
                 Fail(kind == ProviderKind.OpenCode
@@ -115,19 +143,18 @@ namespace OpenCodeCat
             try
             {
                 Usage u;
-                Tuple<int, string> r = await Get(kind == ProviderKind.OpenCode ? Endpoint : baseUrl + "/alpha/billing/credits", key);
+                Tuple<int, string> r = await Get(kind == ProviderKind.CommandCode ? baseUrl + "/alpha/billing/credits" : Endpoint, key, kind, login);
                 if (my != seq) return;   // a newer refresh started (provider changed / clicked twice)
                 if (r.Item1 != 200) { Fail(HttpError(r.Item1, r.Item2)); return; }
-                if (kind == ProviderKind.OpenCode)
-                {
-                    u = Core.ParseOpenCode(r.Item2);
-                }
+                if (kind == ProviderKind.OpenCode) u = Core.ParseOpenCode(r.Item2);
+                else if (kind == ProviderKind.Claude) u = Core.ParseClaude(r.Item2);
+                else if (kind == ProviderKind.Codex) u = Core.ParseCodex(r.Item2);
                 else
                 {
                     string subs = null;
                     try
                     {
-                        Tuple<int, string> s = await Get(baseUrl + "/alpha/billing/subscriptions", key);
+                        Tuple<int, string> s = await Get(baseUrl + "/alpha/billing/subscriptions", key, kind, null);
                         if (s.Item1 == 200) subs = s.Item2;
                     }
                     catch { }   // monthly bar is optional
@@ -162,7 +189,7 @@ namespace OpenCodeCat
             if (name.Length > 0) settings[NameKey(k)] = name;
             if (endpoint.Length > 0) settings[EndpointKey(k)] = endpoint;
             Core.SaveSettings(settings);
-            if (key.Length > 0) Core.WriteKeyFile(Providers.KeyFile(k), key);
+            if (key.Length > 0 && !Providers.UsesLogin(k)) Core.WriteKeyFile(Providers.KeyFile(k), key);
             Kind = k;
             LoadProvider();
             Usage = null;
@@ -176,7 +203,7 @@ namespace OpenCodeCat
             settings.Remove(NameKey(Kind));
             settings.Remove(EndpointKey(Kind));
             Core.SaveSettings(settings);
-            try { File.Delete(Providers.KeyFile(Kind)); } catch { }
+            if (!Providers.UsesLogin(Kind)) try { File.Delete(Providers.KeyFile(Kind)); } catch { }
             LoadProvider();
             Usage = null;
             Fetch();
@@ -361,7 +388,8 @@ namespace OpenCodeCat
             {
                 side.Children.Add(Meter("5h", u != null && u.Rolling != null ? u.Rolling.Percent : (double?)null));
                 side.Children.Add(Meter(L.T("周", "Wk"), u != null && u.Weekly != null ? u.Weekly.Percent : (double?)null));
-                side.Children.Add(Meter(L.T("月", "Mo"), u != null && u.Monthly != null ? u.Monthly.Percent : (double?)null));
+                if (!Providers.UsesLogin(fetcher.Kind))   // Claude / Codex have no monthly limit
+                    side.Children.Add(Meter(L.T("月", "Mo"), u != null && u.Monthly != null ? u.Monthly.Percent : (double?)null));
                 return;
             }
             UsageWindow head = u == null ? null : u.Headline;
@@ -526,7 +554,8 @@ namespace OpenCodeCat
             Usage u = fetcher.Usage;
             body.Children.Add(Card(L.T("5 小时窗口", "5-hour window"), u == null ? null : u.Rolling, false));
             body.Children.Add(Card(L.T("本周", "This week"), u == null ? null : u.Weekly, false));
-            body.Children.Add(Card(L.T("本月", "This month"), u == null ? null : u.Monthly, true));
+            if (!Providers.UsesLogin(fetcher.Kind))   // Claude / Codex have no monthly limit
+                body.Children.Add(Card(L.T("本月", "This month"), u == null ? null : u.Monthly, true));
             if (u != null && u.Monthly != null && u.Monthly.Percent >= 90) body.Children.Add(Banner(L.T("月额度将用尽，请留意重置时间", "Monthly allowance almost used up — check the reset time"), "#E5484D"));
             body.Children.Add(Footer());
         }
@@ -641,11 +670,11 @@ namespace OpenCodeCat
             body.Children.Add(Look.Text(L.T("渠道设置", "Provider settings"), 13, Look.Ink, FontWeights.SemiBold));
 
             // provider type: two toggle buttons
-            StackPanel seg = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 4) };
-            foreach (ProviderKind k in new[] { ProviderKind.OpenCode, ProviderKind.CommandCode })
+            UniformGrid seg = new UniformGrid { Columns = 2, Margin = new Thickness(0, 8, 0, 4) };
+            foreach (ProviderKind k in Providers.All)
             {
                 ProviderKind kk = k;
-                ToggleButton b = new ToggleButton { Content = Providers.Title(k), IsChecked = k == editKind, Padding = new Thickness(10, 3, 10, 3), Cursor = Cursors.Hand };
+                ToggleButton b = new ToggleButton { Content = Providers.Title(k), IsChecked = k == editKind, Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(0, 0, 4, 4), Cursor = Cursors.Hand };
                 b.Click += (a, e) =>
                 {
                     editKind = kk;
@@ -658,6 +687,25 @@ namespace OpenCodeCat
             nameBox = new TextBox { Text = name };
             body.Children.Add(Field(L.T("名称", "Name"), nameBox));
 
+            if (Providers.UsesLogin(editKind))
+            {
+                bool claude = editKind == ProviderKind.Claude;
+                Login l = claude ? Core.ClaudeLogin() : Core.CodexLogin();
+                string tool = claude ? "claude" : "codex";
+                string status = l == null
+                    ? L.T("没找到登录：先在终端运行 " + tool + " 并登录", "No login found: run " + tool + " in a terminal and sign in")
+                    : l.Expired
+                        ? L.T("登录已过期：在终端运行一次 " + tool + " 即可刷新", "Login expired: run " + tool + " once in a terminal")
+                        : L.T("已找到 " + (claude ? "Claude Code" : "Codex") + " 的登录，不用填 key", "Found the " + (claude ? "Claude Code" : "Codex") + " login; no key needed");
+                TextBlock st = Look.Text(status, 11, l != null && !l.Expired ? Look.Hex("#3FA86B") : Look.Hex("#E5484D"), FontWeights.SemiBold);
+                st.TextWrapping = TextWrapping.Wrap;
+                st.Margin = new Thickness(0, 8, 0, 0);
+                body.Children.Add(st);
+                TextBlock how = Look.Text(L.T("用的是 " + tool + " 命令行自己的登录信息，只读取、不保存、不上传；本程序不会替你刷新登录。",
+                    "Uses the " + tool + " CLI's own login: read only, never saved or uploaded; this app never refreshes it."), 10, Look.Muted, FontWeights.Normal);
+                how.TextWrapping = TextWrapping.Wrap;
+                body.Children.Add(how);
+            }
             keyBox = new PasswordBox { Password = key };
             keyText = new TextBox { Text = key, Visibility = Visibility.Collapsed };
             Grid kg = new Grid();
@@ -670,10 +718,12 @@ namespace OpenCodeCat
             ks.Children.Add(kg);
             ks.Children.Add(show);
             bool cli = editKind == ProviderKind.CommandCode && Core.CommandCodeCliKey().Length > 0;
-            body.Children.Add(Field(cli ? L.T("Key（留空 = 用 cmd login 的 key）", "Key (empty = use the cmd login key)") : L.T("Key（留空 = 不更换）", "Key (empty = keep current)"), ks));
+            if (!Providers.UsesLogin(editKind))
+                body.Children.Add(Field(cli ? L.T("Key（留空 = 用 cmd login 的 key）", "Key (empty = use the cmd login key)") : L.T("Key（留空 = 不更换）", "Key (empty = keep current)"), ks));
 
             endpointBox = new TextBox { Text = endpoint };
-            body.Children.Add(Field(editKind == ProviderKind.OpenCode ? L.T("用量接口", "Usage endpoint") : L.T("API 地址（一般不用改）", "API address (usually leave as is)"), endpointBox));
+            if (!Providers.UsesLogin(editKind))
+                body.Children.Add(Field(editKind == ProviderKind.OpenCode ? L.T("用量接口", "Usage endpoint") : L.T("API 地址（一般不用改）", "API address (usually leave as is)"), endpointBox));
             if (editKind == ProviderKind.CommandCode)
             {
                 TextBlock note = Look.Text(L.T("月度额度按套餐估算（Go / GOAT / Pro / Max / Teams）", "Monthly allowance is estimated from your plan (Go / GOAT / Pro / Max / Teams)"), 10, Look.Muted, FontWeights.Normal);

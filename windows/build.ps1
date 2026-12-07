@@ -1,4 +1,4 @@
-# Build OpenCodeCat.exe for Windows with the C# compiler that ships with Windows (.NET Framework 4.x).
+# Build UsageCat.exe for Windows with the C# compiler that ships with Windows (.NET Framework 4.x).
 # No downloads. Usage: powershell -ExecutionPolicy Bypass -File windows\build.ps1 [-NoTests]
 param([switch]$NoTests)
 $ErrorActionPreference = 'Stop'
@@ -21,6 +21,6 @@ if (-not $NoTests) {
 
 $frames = "$here\..\Sources\opencode-usage-widget\CatFrames"
 $res = @("/resource:$here\app.ico,OpenCodeCat.app.ico") + (0..4 | ForEach-Object { "/resource:$frames\frame$_.png,OpenCodeCat.frame$_.png" })
-& $csc @common /target:winexe "/out:$out\OpenCodeCat.exe" "/win32icon:$here\app.ico" @refs @res "$here\Core.cs" "$here\App.cs"
+& $csc @common /target:winexe "/out:$out\UsageCat.exe" "/win32icon:$here\app.ico" @refs @res "$here\Core.cs" "$here\App.cs"
 if ($LASTEXITCODE -ne 0) { exit 1 }
-"built $out\OpenCodeCat.exe"
+"built $out\UsageCat.exe"

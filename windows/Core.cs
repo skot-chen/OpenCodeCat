@@ -1,4 +1,4 @@
-// OpenCodeCat for Windows — pure logic (no UI): usage parsing, keys, settings.
+// UsageCat (formerly OpenCodeCat) for Windows — pure logic (no UI): usage parsing, keys, settings.
 // Same behaviour as the macOS app (Sources/opencode-usage-widget/FloatingCatView.swift).
 // C# 5 / .NET Framework 4.x: builds with the csc.exe that ships with Windows (see build.ps1).
 using System;
@@ -35,24 +35,53 @@ namespace OpenCodeCat
         public static void Toggle() { En = !En; if (Changed != null) Changed(); }
     }
 
-    public enum ProviderKind { OpenCode, CommandCode }
+    public enum ProviderKind { OpenCode, CommandCode, Claude, Codex }
 
     public static class Providers
     {
-        public static string Id(ProviderKind k) { return k == ProviderKind.OpenCode ? "opencode" : "commandcode"; }
-        public static ProviderKind Parse(string s) { return s == "commandcode" ? ProviderKind.CommandCode : ProviderKind.OpenCode; }
-        public static string Title(ProviderKind k) { return k == ProviderKind.OpenCode ? "OpenCode" : "Command Code"; }
-        public static string DefaultName(ProviderKind k) { return k == ProviderKind.OpenCode ? "OpenCode Go" : "Command Code"; }
-        public static string DefaultEndpoint(ProviderKind k)
+        public static readonly ProviderKind[] All = { ProviderKind.OpenCode, ProviderKind.CommandCode, ProviderKind.Claude, ProviderKind.Codex };
+        static readonly string[] Ids = { "opencode", "commandcode", "claude", "codex" };
+        static readonly string[] Titles = { "OpenCode", "Command Code", "Claude", "Codex" };
+        static readonly string[] Names = { "OpenCode Go", "Command Code", "Claude Code", "Codex" };
+        static readonly string[] Endpoints = {
+            "https://opencode.ai/zen/go/v1/usage", "https://api.commandcode.ai",
+            "https://api.anthropic.com/api/oauth/usage", "https://chatgpt.com/backend-api/wham/usage" };
+
+        public static string Id(ProviderKind k) { return Ids[(int)k]; }
+        public static ProviderKind Parse(string s)
         {
-            return k == ProviderKind.OpenCode ? "https://opencode.ai/zen/go/v1/usage" : "https://api.commandcode.ai";
+            int i = Array.IndexOf(Ids, s);
+            return i < 0 ? ProviderKind.OpenCode : (ProviderKind)i;
         }
-        public static string EnvName(ProviderKind k) { return k == ProviderKind.OpenCode ? "OPENCODE_GO_API_KEY" : "COMMANDCODE_API_KEY"; }
-        /// <summary>Where the panel saves the key (same file names as on macOS).</summary>
+        public static string Title(ProviderKind k) { return Titles[(int)k]; }
+        public static string DefaultName(ProviderKind k) { return Names[(int)k]; }
+        public static string DefaultEndpoint(ProviderKind k) { return Endpoints[(int)k]; }
+        /// <summary>Claude and Codex use the login of their own command-line tool; no key to type.</summary>
+        public static bool UsesLogin(ProviderKind k) { return k == ProviderKind.Claude || k == ProviderKind.Codex; }
+        public static string EnvName(ProviderKind k)
+        {
+            switch (k)
+            {
+                case ProviderKind.OpenCode: return "OPENCODE_GO_API_KEY";
+                case ProviderKind.CommandCode: return "COMMANDCODE_API_KEY";
+                case ProviderKind.Claude: return "CLAUDE_CODE_OAUTH_TOKEN";   // made by `claude setup-token`
+                default: return "";
+            }
+        }
+        /// <summary>Where the panel saves a key (same file names as on macOS). Login providers have none.</summary>
         public static string KeyFile(ProviderKind k)
         {
+            if (UsesLogin(k)) return "";
             return Path.Combine(Core.Home, k == ProviderKind.OpenCode ? ".opencode-usage-key" : ".opencodecat-commandcode-key");
         }
+    }
+
+    /// <summary>A login read from Claude Code / Codex. Token is never shown or saved by this app.</summary>
+    public class Login
+    {
+        public string Token = "";
+        public string AccountId;      // Codex: ChatGPT account / workspace
+        public bool Expired;          // Claude: expiresAt is in the past
     }
 
     public static class Core
@@ -227,6 +256,7 @@ namespace OpenCodeCat
 
         public static string ReadKeyFile(string path)
         {
+            if (string.IsNullOrEmpty(path)) return "";
             try { return File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8).Trim() : ""; } catch { return ""; }
         }
 
@@ -250,11 +280,103 @@ namespace OpenCodeCat
         /// <summary>Key order: saved by the panel > environment variable > (Command Code) CLI login.</summary>
         public static string ApiKey(ProviderKind k)
         {
+            if (Providers.UsesLogin(k))
+            {
+                Login l = k == ProviderKind.Claude ? ClaudeLogin() : CodexLogin();
+                return l == null ? "" : l.Token;
+            }
             string f = ReadKeyFile(Providers.KeyFile(k));
             if (f.Length > 0) return f;
             string e = Environment.GetEnvironmentVariable(Providers.EnvName(k));
             if (!string.IsNullOrEmpty(e)) return e.Trim();
             return k == ProviderKind.CommandCode ? CommandCodeCliKey() : "";
+        }
+
+        // ---------- Claude (Claude Code login) ----------
+
+        /// <summary>~/.claude/.credentials.json: {"claudeAiOauth":{"accessToken":"...","expiresAt":ms}}; or CLAUDE_CODE_OAUTH_TOKEN.</summary>
+        public static Login ClaudeLogin()
+        {
+            string p = Path.Combine(Home, ".claude", ".credentials.json");
+            try
+            {
+                if (File.Exists(p))
+                {
+                    Login l = ClaudeLoginFromJson(File.ReadAllText(p), DateTime.UtcNow);
+                    if (l != null) return l;
+                }
+            }
+            catch { }
+            string e = Environment.GetEnvironmentVariable("CLAUDE_CODE_OAUTH_TOKEN");
+            return string.IsNullOrEmpty(e) ? null : new Login { Token = e.Trim() };
+        }
+
+        public static Login ClaudeLoginFromJson(string json, DateTime nowUtc)
+        {
+            IDictionary<string, object> o = Obj(Get(Obj(ParseJson(json)), "claudeAiOauth"));
+            string t = Get(o, "accessToken") as string;
+            if (string.IsNullOrEmpty(t)) return null;
+            double? exp = Num(Get(o, "expiresAt"));
+            DateTime epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            return new Login { Token = t.Trim(), Expired = exp != null && epoch.AddMilliseconds(exp.Value) < nowUtc };
+        }
+
+        /// <summary>/api/oauth/usage: {"five_hour":{"utilization":8.0,"resets_at":"ISO"},"seven_day":{...}} (0-100).</summary>
+        public static Usage ParseClaude(string text)
+        {
+            IDictionary<string, object> j = Obj(ParseJson(text));
+            if (j == null) return null;
+            Usage u = new Usage { Rolling = ClaudeWindow(Get(j, "five_hour")), Weekly = ClaudeWindow(Get(j, "seven_day")) };
+            return u.IsEmpty ? null : u;
+        }
+
+        static UsageWindow ClaudeWindow(object o)
+        {
+            IDictionary<string, object> d = Obj(o);
+            double? p = Num(Get(d, "utilization"));
+            if (p == null) return null;
+            return new UsageWindow { Percent = p.Value, ResetsAt = Get(d, "resets_at") as string ?? "" };
+        }
+
+        // ---------- Codex (Codex CLI login) ----------
+
+        /// <summary>$CODEX_HOME/auth.json or ~/.codex/auth.json: {"tokens":{"access_token":"...","account_id":"..."}}.</summary>
+        public static Login CodexLogin()
+        {
+            string home = Environment.GetEnvironmentVariable("CODEX_HOME");
+            string p = Path.Combine(string.IsNullOrEmpty(home) ? Path.Combine(Home, ".codex") : home, "auth.json");
+            try { return File.Exists(p) ? CodexLoginFromJson(File.ReadAllText(p)) : null; } catch { return null; }
+        }
+
+        public static Login CodexLoginFromJson(string json)
+        {
+            IDictionary<string, object> t = Obj(Get(Obj(ParseJson(json)), "tokens"));
+            string a = Get(t, "access_token") as string;
+            if (string.IsNullOrEmpty(a)) return null;   // API-key login has no usage windows
+            string id = Get(t, "account_id") as string;
+            return new Login { Token = a.Trim(), AccountId = string.IsNullOrEmpty(id) ? null : id.Trim() };
+        }
+
+        /// <summary>/backend-api/wham/usage: {"rate_limit":{"primary_window":{"used_percent":..,"limit_window_seconds":18000,"reset_at":epochSec},"secondary_window":{...}}}.
+        /// Windows are sorted by length: up to 6 hours = 5-hour bar, longer = weekly bar.</summary>
+        public static Usage ParseCodex(string text)
+        {
+            IDictionary<string, object> j = Obj(ParseJson(text));
+            IDictionary<string, object> rl = Obj(Get(j, "rate_limit") ?? Get(j, "rateLimit"));
+            if (rl == null) return null;
+            Usage u = new Usage();
+            foreach (string name in new[] { "primary_window", "secondary_window" })
+            {
+                IDictionary<string, object> w = Obj(Get(rl, name));
+                double? p = Num(Get(w, "used_percent"));
+                if (p == null) continue;
+                double? secs = Num(Get(w, "limit_window_seconds"));
+                double? reset = Num(Get(w, "reset_at"));
+                UsageWindow uw = new UsageWindow { Percent = p.Value, ResetsAt = reset == null ? "" : IsoFromEpochMs(reset.Value * 1000) };
+                bool shortWindow = secs != null ? secs.Value <= 6 * 3600 : name == "primary_window";
+                if (shortWindow && u.Rolling == null) u.Rolling = uw; else if (u.Weekly == null) u.Weekly = uw;
+            }
+            return u.IsEmpty ? null : u;
         }
 
         // ---------- dates ----------
