@@ -112,6 +112,20 @@
   .sw { display: inline-flex; align-items: center; gap: 6px; font-size: .9rem; color: var(--muted); }
   .dot { width: 14px; height: 14px; border-radius: 50%; display: inline-block; }
 
+  .lang {
+    position: fixed; top: 14px; right: 16px; z-index: 5; cursor: pointer;
+    background: #fff; border: 1px solid var(--line); color: var(--ink);
+    border-radius: 999px; padding: 5px 14px; font: 600 13px/1 inherit; font-family: inherit;
+  }
+  .lang:hover { border-color: var(--amber); }
+  #toTop {
+    position: fixed; right: 18px; bottom: 18px; width: 44px; height: 44px; border-radius: 50%;
+    border: 0; background: var(--ink); color: #fff; font-size: 20px; cursor: pointer;
+    opacity: 0; pointer-events: none; transition: opacity .2s; box-shadow: 0 4px 12px rgba(43,38,32,.25);
+  }
+  #toTop.on { opacity: 1; pointer-events: auto; }
+  .plat { display: inline-block; font-size: .8rem; color: var(--muted); border: 1px dashed var(--line); border-radius: 6px; padding: 0 6px; margin-right: 4px; }
+
   footer {
     margin-top: 56px; border-top: 1px solid var(--line);
     padding: 24px; text-align: center; color: var(--muted); font-size: .9rem;
@@ -128,107 +142,136 @@
 </style>
 </head>
 <body>
+<button class="lang" id="langBtn" type="button">EN</button>
 
 <header class="hero">
   <img class="cat" src="assets/cat.png" alt="OpenCodeCat 像素小猫">
   <h1>OpenCodeCat</h1>
-  <p>桌面上的一只小猫，顺手看一眼用量。不绑定任何中转，任意渠道都能接。</p>
+  <p data-en="A little cat on your desktop that shows your AI usage at a glance. OpenCode (and compatible relays) and Command Code.">桌面上的一只小猫，顺手看一眼用量。支持 OpenCode（及兼容中转）和 Command Code。</p>
   <div class="badges">
     <img src="https://img.shields.io/badge/macOS-13%2B-black?logo=apple" alt="macOS 13+">
     <img src="https://img.shields.io/badge/arch-Apple_Silicon-black" alt="Apple Silicon">
+    <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?logo=windows" alt="Windows 10 / 11">
     <img src="https://img.shields.io/github/v/release/skot-chen/OpenCodeCat" alt="最新版本">
   </div>
   <div class="dl">
-    <a class="btn" href="https://github.com/skot-chen/OpenCodeCat/releases/latest">下载最新版 dmg</a>
-    <a class="btn ghost" href="https://github.com/skot-chen/OpenCodeCat">GitHub 仓库</a>
+    <a class="btn" href="https://github.com/skot-chen/OpenCodeCat/releases/latest" data-en="Download for macOS">下载 macOS 版</a>
+    <a class="btn" href="https://github.com/skot-chen/OpenCodeCat/releases/latest" data-en="Download for Windows">下载 Windows 版</a>
+    <a class="btn ghost" href="https://github.com/skot-chen/OpenCodeCat" data-en="GitHub repo">GitHub 仓库</a>
   </div>
-  <p class="note">macOS 13 及以上 · Apple Silicon · 菜单栏和 Dock 都不占图标</p>
+  <p class="note" data-en="macOS 13+ (Apple Silicon) · Windows 10 / 11, no install · 中文 / English in the app">macOS 13 及以上（Apple Silicon）· Windows 10 / 11 免安装 · 程序内中文 / English 一键切换</p>
 </header>
 
 <div class="shots">
   <figure class="shot">
     <img src="assets/widget.png" alt="用量详情面板：5 小时、周、月三档进度">
-    <figcaption><b>详情面板</b>5 小时 / 周 / 月三档用量，月额度 90% 会提醒</figcaption>
+    <figcaption data-en="<b>Details</b>5-hour / weekly / monthly usage; a warning at 90% of the month"><b>详情面板</b>5 小时 / 周 / 月三档用量，月额度 90% 会提醒</figcaption>
   </figure>
   <figure class="shot">
     <img src="assets/widget-error.png" alt="渠道设置面板：名称、Key、用量接口">
-    <figcaption><b>渠道设置</b>填名称和 Key，换中转只改用量接口（图为示例渠道）</figcaption>
+    <figcaption data-en="<b>Provider settings</b>Pick OpenCode or Command Code, paste the key (example provider shown)"><b>渠道设置</b>选 OpenCode 或 Command Code，填名称和 Key（图为示例渠道）</figcaption>
   </figure>
 </div>
 
 <div class="wrap">
 
   <section class="block">
-    <h2>特性</h2>
+    <h2 data-en="Features">特性</h2>
     <div class="features">
-      <div><b>常驻桌面</b><p>一只像素小猫加一个月度百分比，不占地方，位置随便拖，记住后下次还在原地。</p></div>
-      <div><b>三档用量</b><p>悬停展开 5 小时 / 周 / 月三条进度，单击看完整额度与重置时间。</p></div>
-      <div><b>颜色预警</b><p>绿、黄、橙、红四段变色，月额度到 90% 出一条提醒。</p></div>
-      <div><b>Key 只存本机</b><p>渠道 Key 只保存在你的电脑上，不上传到任何地方。</p></div>
+      <div><b data-en="Lives on the desktop">常驻桌面</b><p data-en="A pixel cat plus one percentage. Drag it anywhere; it stays there next time.">一只像素小猫加一个百分比，不占地方，位置随便拖，记住后下次还在原地。</p></div>
+      <div><b data-en="Three windows">三档用量</b><p data-en="Hover for 5-hour / weekly / monthly bars; click for the full numbers and reset times.">悬停展开 5 小时 / 周 / 月三条进度，单击看完整额度与重置时间。</p></div>
+      <div><b data-en="Colour warnings">颜色预警</b><p data-en="Green, yellow, orange, red; a warning at 90% of the month.">绿、黄、橙、红四段变色，月额度到 90% 出一条提醒。</p></div>
+      <div><b data-en="Two providers">两家渠道</b><p data-en="OpenCode (any relay that returns rolling / weekly / monthly percent) and Command Code (5-hour, weekly, and monthly by plan).">OpenCode（任意返回 rolling / weekly / monthly 百分比的中转）和 Command Code（5 小时、每周，月度按套餐估算）。</p></div>
+      <div><b data-en="Mac and Windows">Mac 和 Windows</b><p data-en="Same features on both. The Windows version is one small exe, with a tray icon.">两边功能一样。Windows 版就是一个很小的 exe，免安装，托盘里也有图标。</p></div>
+      <div><b data-en="Key stays on your computer">Key 只存本机</b><p data-en="Keys are saved only in your own user folder and never uploaded.">Key 只保存在你自己的用户目录里，不上传到任何地方。</p></div>
     </div>
   </section>
 
   <section class="block">
-    <h2>快速开始</h2>
+    <h2 data-en="Quick start">快速开始</h2>
     <ol class="steps">
       <li>
         <div>
-          <h3>下载安装</h3>
-          <p>从 <a href="https://github.com/skot-chen/OpenCodeCat/releases/latest">Releases latest</a> 下载 <code>OpenCodeCat-macOS-arm64.dmg</code>，双击打开后把 OpenCodeCat 拖进 Applications，再双击运行。</p>
+          <h3 data-en="Download">下载安装</h3>
+          <p data-en="<span class='plat'>macOS</span>From <a href='https://github.com/skot-chen/OpenCodeCat/releases/latest'>Releases</a> download <code>OpenCodeCat-macOS-arm64.dmg</code>, open it and drag OpenCodeCat to Applications.<br><span class='plat'>Windows</span>Download <code>OpenCodeCat-Windows.zip</code>, unzip, double-click <code>OpenCodeCat.exe</code>. If Windows warns, click <b>More info → Run anyway</b>."><span class="plat">macOS</span>从 <a href="https://github.com/skot-chen/OpenCodeCat/releases/latest">Releases</a> 下载 <code>OpenCodeCat-macOS-arm64.dmg</code>，双击打开后把 OpenCodeCat 拖进 Applications，再双击运行。<br><span class="plat">Windows</span>下载 <code>OpenCodeCat-Windows.zip</code>，解压后双击 <code>OpenCodeCat.exe</code>。如果 Windows 提示风险，点<b>更多信息 → 仍要运行</b>。</p>
         </div>
       </li>
       <li>
         <div>
-          <h3>填 Key</h3>
-          <p>第一次打开如果提示找不到 Key，用下面任意一种方式配置，保存后自动刷新：</p>
+          <h3 data-en="Add your key">填 Key</h3>
+          <p data-en="If the cat says no key was found, use any of these; it refreshes after saving:">第一次打开如果提示找不到 Key，用下面任意一种方式配置，保存后自动刷新：</p>
           <div class="keyways">
-            <div><b>界面配置</b><br>点详情面板右上角齿轮，填名称和 Key，用量接口填你的中转地址。</div>
-            <div><b>文件 / 环境变量</b><br>写 <code>~/.opencode-usage-key</code> 或设 <code>OPENCODE_GO_API_KEY</code>。</div>
+            <div data-en="<b>In the app</b><br>Click ⚙ in the details panel, pick the type, paste the key. For a relay, put its usage URL."><b>界面配置</b><br>点详情面板右上角齿轮，选类型、填 Key；用中转时把用量接口改成中转地址。</div>
+            <div data-en="<b>File / environment</b><br>OpenCode: <code>~/.opencode-usage-key</code> or <code>OPENCODE_GO_API_KEY</code>. Command Code: just run <code>cmd login</code> once, or set <code>COMMANDCODE_API_KEY</code>."><b>文件 / 环境变量</b><br>OpenCode：写 <code>~/.opencode-usage-key</code> 或设 <code>OPENCODE_GO_API_KEY</code>。Command Code：登录过 <code>cmd login</code> 就能直接用，或设 <code>COMMANDCODE_API_KEY</code>。</div>
           </div>
         </div>
       </li>
       <li>
         <div>
-          <h3>开始用</h3>
-          <p>桌面上多出一只猫：悬停看三档用量，单击开关详情，右键刷新或退出。每 60 秒自动刷一次。</p>
+          <h3 data-en="Use it">开始用</h3>
+          <p data-en="A cat appears on your desktop: hover for the three bars, click for details, right-click to refresh, switch language or quit. It refreshes every 60 seconds.">桌面上多出一只猫：悬停看三档用量，单击开关详情，右键刷新、切换语言或退出。每 60 秒自动刷一次。</p>
         </div>
       </li>
     </ol>
-    <pre>echo -n "你的key" &gt; ~/.opencode-usage-key
+    <pre>echo -n "your-key" &gt; ~/.opencode-usage-key
 chmod 600 ~/.opencode-usage-key
-# 或 export OPENCODE_GO_API_KEY=你的key</pre>
+# or: export OPENCODE_GO_API_KEY=your-key</pre>
   </section>
 
   <section class="block">
-    <h2>日常用法</h2>
+    <h2 data-en="Everyday use">日常用法</h2>
     <div class="keys">
-      <div><b>拖动</b><br>按住小猫拖，位置自动记住</div>
-      <div><b>悬停</b><br>展开 5 小时 / 周 / 月三条进度</div>
-      <div><b>单击</b><br>打开、关闭详情：完整额度与重置时间</div>
-      <div><b>右键</b><br>刷新、放回右上角、隐藏、退出</div>
+      <div data-en="<b>Drag</b><br>Hold the cat and drag; the spot is remembered"><b>拖动</b><br>按住小猫拖，位置自动记住</div>
+      <div data-en="<b>Hover</b><br>Shows the 5-hour / weekly / monthly bars"><b>悬停</b><br>展开 5 小时 / 周 / 月三条进度</div>
+      <div data-en="<b>Click</b><br>Open / close details: full numbers and reset times"><b>单击</b><br>打开、关闭详情：完整额度与重置时间</div>
+      <div data-en="<b>Right-click</b><br>Refresh, move back, 中文 / English, hide, quit"><b>右键</b><br>刷新、放回原位、中文 / English、隐藏、退出</div>
     </div>
     <div class="swatches">
-      <span class="sw"><span class="dot" style="background:#3fa34d"></span>低于 40%</span>
-      <span class="sw"><span class="dot" style="background:#e3b505"></span>低于 70%</span>
-      <span class="sw"><span class="dot" style="background:#e8842c"></span>低于 90%</span>
-      <span class="sw"><span class="dot" style="background:#d62828"></span>90% 起</span>
+      <span class="sw"><span class="dot" style="background:#3fa34d"></span><span data-en="under 40%">低于 40%</span></span>
+      <span class="sw"><span class="dot" style="background:#e3b505"></span><span data-en="under 70%">低于 70%</span></span>
+      <span class="sw"><span class="dot" style="background:#e8842c"></span><span data-en="under 90%">低于 90%</span></span>
+      <span class="sw"><span class="dot" style="background:#d62828"></span><span data-en="90% and up">90% 起</span></span>
     </div>
   </section>
 
   <section class="block">
-    <h2>其他</h2>
+    <h2 data-en="Notes">其他</h2>
     <ul>
-      <li>每 60 秒自动刷一次，详情里也能点立即刷新</li>
-      <li>不绑定渠道：只要回包里有 rolling、weekly、monthly 各自的 percent 就能直接用，缺字段会自动容错</li>
-      <li>齿轮里可以恢复默认设置</li>
+      <li data-en="Refreshes every 60 seconds; the details panel also has Refresh now">每 60 秒自动刷一次，详情里也能点立即刷新</li>
+      <li data-en="Not tied to one relay: any response with percent for rolling, weekly and monthly works; missing fields are tolerated">不绑定渠道：只要回包里有 rolling、weekly、monthly 各自的 percent 就能直接用，缺字段会自动容错</li>
+      <li data-en="Command Code: monthly allowance is estimated from your plan (Go $10, GOAT $70, Pro $80, Max $150 / $300, Teams Pro $40). These are unofficial endpoints and may change.">Command Code：月度上限按套餐估算（Go $10、GOAT $70、Pro $80、Max $150 / $300、Teams Pro $40）。用的是非公开接口，以后可能会变</li>
+      <li data-en="⚙ → Reset to default restores the defaults">齿轮里可以恢复默认设置</li>
     </ul>
   </section>
 
 </div>
 
-<footer>
+<footer data-en="A small hand-made tool. Problems? Open an <a href='https://github.com/skot-chen/OpenCodeCat/issues'>issue on GitHub</a>">
   个人手搓的小工具，有问题请到 <a href="https://github.com/skot-chen/OpenCodeCat/issues">GitHub 提 Issue</a>
 </footer>
+
+<button id="toTop" type="button" aria-label="Back to top">↑</button>
+<script>
+(() => {
+  const nodes = [...document.querySelectorAll('[data-en]')];
+  nodes.forEach((n) => { n.dataset.zh = n.innerHTML; });
+  const q = new URLSearchParams(location.search).get('lang');
+  let lang = q === 'en' || q === 'zh' ? q : (localStorage.getItem('occ_lang') || (/^zh/i.test(navigator.language) ? 'zh' : 'en'));
+  const btn = document.getElementById('langBtn');
+  const zhTitle = document.title;
+  function apply() {
+    nodes.forEach((n) => { n.innerHTML = lang === 'en' ? n.dataset.en : n.dataset.zh; });
+    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+    document.title = lang === 'en' ? 'OpenCodeCat — a desktop cat that shows your AI usage' : zhTitle;
+    btn.textContent = lang === 'en' ? '中文' : 'EN';
+  }
+  btn.onclick = () => { lang = lang === 'en' ? 'zh' : 'en'; localStorage.setItem('occ_lang', lang); apply(); };
+  apply();
+  const top = document.getElementById('toTop');
+  addEventListener('scroll', () => top.classList.toggle('on', scrollY > 500), { passive: true });
+  top.onclick = () => scrollTo({ top: 0, behavior: 'smooth' });
+})();
+</script>
 
 </body>
 </html>

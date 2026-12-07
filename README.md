@@ -1,55 +1,65 @@
 # OpenCodeCat
 
-桌面上的一只小猫，顺手看一眼用量。
+桌面上的一只小猫，顺手看一眼用量。支持 **OpenCode**（及兼容的中转）和 **Command Code**，**macOS + Windows**，中文 / English 一键切换。
 
-平时就是一只像素小猫加一个月度百分比，不占地方，能拖到屏幕任意位置。鼠标放上去会展开，5 小时、周、月三档用量各一条进度。点一下弹出详情，能看到重置时间和完整额度。
+平时就是一只像素小猫加一个百分比，不占地方，能拖到屏幕任意位置。鼠标放上去会展开，5 小时、周、月三档用量各一条进度。点一下弹出详情，能看到重置时间和完整额度。
 
 > 在线介绍页：https://skot-chen.github.io/OpenCodeCat/
 
 ## 下载
 
-macOS（Apple Silicon）：[点这里下载最新 dmg](https://github.com/skot-chen/OpenCodeCat/releases/latest)
+[Releases 最新版](https://github.com/skot-chen/OpenCodeCat/releases/latest)：
 
-进页面后下载 `OpenCodeCat-macOS-arm64.dmg`。
-
-下载后双击打开，把 OpenCodeCat 拖进 Applications，再双击运行就行。菜单栏和 Dock 都不占图标，桌面上只有这只猫。
-
-Windows 目前没有，这个版本只支持 macOS 13 及以上。
+- **macOS**（Apple Silicon，macOS 13 及以上）：下载 `OpenCodeCat-macOS-arm64.dmg`，双击打开，把 OpenCodeCat 拖进 Applications，再双击运行。安装包没有经过苹果公证，第一次打开如果被拦，到「系统设置 → 隐私与安全性」里点「仍要打开」。菜单栏和 Dock 都不占图标，桌面上只有这只猫。
+- **Windows**（10 / 11）：下载 `OpenCodeCat-Windows.zip`，解压后双击 `OpenCodeCat.exe`，不用安装。exe 没有签名，如果出现「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」。猫默认在右下角（任务栏上方），任务栏右边的托盘里也有一个小猫图标。
 
 ## 设置 key
 
 第一次打开如果提示找不到 key，点详情面板右上角的齿轮：
 
+- 类型：OpenCode / Command Code
 - 名称：随便填，自己区分渠道用
-- Key：粘贴进去，默认脱敏显示，点眼睛看全文
-- 用量接口：默认已填好，换中转时改成对应地址就行
+- Key：粘贴进去，默认脱敏显示；留空表示不更换
+- 地址：默认已填好。OpenCode 换中转时改成对应的用量接口；Command Code 一般不用改
 
-保存后自动刷新。key 只存本机，不会上传到任何地方。
+保存后自动刷新。key 只存本机（写在你自己用户目录下的文件里），不会上传到任何地方。
 
-也可以提前写好文件：
+也可以不打开面板，提前准备好：
+
+| 类型 | 文件 | 环境变量 | 其他 |
+|---|---|---|---|
+| OpenCode | `~/.opencode-usage-key` | `OPENCODE_GO_API_KEY` | |
+| Command Code | `~/.opencodecat-commandcode-key` | `COMMANDCODE_API_KEY` | 登录过 Command Code 命令行（`cmd login`）就能直接用 |
 
 ```bash
 echo -n "你的key" > ~/.opencode-usage-key
 chmod 600 ~/.opencode-usage-key
 ```
 
-或者用环境变量 `OPENCODE_GO_API_KEY`。
+### Command Code 说明
+
+- 5 小时和每周用量来自 Command Code 的账单接口（`/alpha/billing/credits`），显示已用 / 上限（美元）。
+- 官方接口只给剩余额度，月度上限按套餐估算：Go $10、GOAT $70、Pro $80、Max 10x $150、Max 20x $300、Teams Pro $40（来自社区工具 [cmd-usage](https://crates.io/crates/cmd-usage)）。其他套餐不显示月度，猫上显示每周用量。
+- 这些是非公开接口，Command Code 以后改了可能需要更新。
 
 ## 用法
 
 - 拖动：按住小猫拖，位置自动记住，下次打开还在原地
 - 悬停：展开三档用量
 - 单击：打开、关闭详情面板
-- 右键：刷新、放回右上角、隐藏、退出
+- 右键：刷新、放回原位、中文 / English、隐藏、退出
+- 详情面板右上角：`EN` / `中文` 切换语言，⚙ 设置
 
-用量颜色：绿低于 40，黄低于 70，橙低于 90，红色 90 起。月度到 90% 会有一条提醒。
+用量颜色：绿低于 40，黄低于 70，橙低于 90，红色 90 起。月度到 90% 会有一条提醒。每 60 秒自动刷一次。
 
-## 其他
+## 从源码构建
 
-- 每 60 秒自动刷一次，详情里也能点立即刷新
-- 换中转地址时，只要回包里有 rolling、weekly、monthly 各自的 percent 就能直接用，缺字段会自动容错
-- 齿轮里可以恢复默认设置
+- macOS：`./scripts/build-app.sh`（需要 Xcode 命令行工具）→ `dist/OpenCodeCat-macOS-arm64.dmg`。`OpenCodeCat --selftest` 跑解析逻辑自检。
+- Windows：`powershell -File windows\build.ps1` → `windows\bin\OpenCodeCat.exe`。用的是 Windows 自带的 C# 编译器，不用下载任何东西；会先跑一遍测试。
+- 每次推送 GitHub Actions 都会在 Mac 和 Windows 上各编译、自检一遍；打 `v*` 标签会把两个安装包放进草稿 Release。
 
 ---
 
 个人手搓的小工具，有问题提 Issue。
+
+RunCat 像素猫贴图 © Kyome22 / menubar_runcat (MIT License)
