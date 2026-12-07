@@ -367,19 +367,19 @@ func levelColor(_ p: Double) -> Color {
 
 /// 复用 formatter 实例，避免频繁创建
 enum ResetsFormat {
-    static let iso: ISO8601DateFormatter = {
+    nonisolated(unsafe) static let iso: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f
     }()
-    static let isoPlain = ISO8601DateFormatter()
-    static let rel: RelativeDateTimeFormatter = {
+    nonisolated(unsafe) static let isoPlain = ISO8601DateFormatter()
+    nonisolated(unsafe) static let rel: RelativeDateTimeFormatter = {
         let r = RelativeDateTimeFormatter()
         r.unitsStyle = .abbreviated
         r.locale = Locale(identifier: "zh_CN")
         return r
     }()
-    static let day: DateFormatter = {
+    nonisolated(unsafe) static let day: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "MM-dd HH:mm"
         return f
@@ -1105,6 +1105,7 @@ final class FloatController: NSObject {
 
 // MARK: - AppDelegate
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controller: FloatController?
     private var fetcher: UsageFetcher?
@@ -1194,6 +1195,7 @@ func runSelfTest() -> Int32 {
 }
 
 @main
+@MainActor
 struct OpenCodeCatApp {
     static func main() {
         if CommandLine.arguments.contains("--selftest") { exit(runSelfTest()) }
