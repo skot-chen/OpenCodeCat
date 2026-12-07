@@ -18,20 +18,20 @@ jobs:
       - name: Swift version
         run: swift --version
       - name: Self-test (parsing logic)
-        run: swift build -c release --arch arm64 && "$(swift build -c release --arch arm64 --show-bin-path)/OpenCodeCat" --selftest
+        run: swift build -c release --arch arm64 && "$(swift build -c release --arch arm64 --show-bin-path)/UsageCat" --selftest
       - name: Build app + dmg
         run: ./scripts/build-app.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenCodeCat-macOS-arm64
-          path: dist/OpenCodeCat-macOS-arm64.dmg
+          name: UsageCat-macOS-arm64
+          path: dist/UsageCat-macOS-arm64.dmg
       - name: Draft release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --notes "See README." || true
-          gh release upload "$GITHUB_REF_NAME" dist/OpenCodeCat-macOS-arm64.dmg --clobber
+          gh release upload "$GITHUB_REF_NAME" dist/UsageCat-macOS-arm64.dmg --clobber
 
   windows:
     runs-on: windows-latest
@@ -42,11 +42,11 @@ jobs:
         run: ./windows/build.ps1
       - name: Zip
         shell: pwsh
-        run: Compress-Archive -Path windows/bin/OpenCodeCat.exe -DestinationPath OpenCodeCat-Windows.zip
+        run: Compress-Archive -Path windows/bin/UsageCat.exe -DestinationPath UsageCat-Windows.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenCodeCat-Windows
-          path: OpenCodeCat-Windows.zip
+          name: UsageCat-Windows
+          path: UsageCat-Windows.zip
       - name: Draft release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
@@ -54,4 +54,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --notes "See README." || true
-          gh release upload "$GITHUB_REF_NAME" OpenCodeCat-Windows.zip --clobber
+          gh release upload "$GITHUB_REF_NAME" UsageCat-Windows.zip --clobber

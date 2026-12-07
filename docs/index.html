@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>OpenCodeCat — 桌面上的一只小猫，顺手看一眼用量</title>
+<title>UsageCat — 桌面上的一只小猫，顺手看一眼用量</title>
 <style>
   :root {
     --ink: #2b2620;
@@ -145,19 +145,19 @@
 <button class="lang" id="langBtn" type="button">EN</button>
 
 <header class="hero">
-  <img class="cat" src="assets/cat.png" alt="OpenCodeCat 像素小猫">
-  <h1>OpenCodeCat</h1>
+  <img class="cat" src="assets/cat.png" alt="UsageCat 像素小猫">
+  <h1>UsageCat</h1>
   <p data-en="A little cat on your desktop that shows your AI usage at a glance. OpenCode (and compatible relays), Command Code, Claude Code and Codex.">桌面上的一只小猫，顺手看一眼用量。支持 OpenCode（及兼容中转）、Command Code、Claude Code 和 Codex。</p>
   <div class="badges">
     <img src="https://img.shields.io/badge/macOS-13%2B-black?logo=apple" alt="macOS 13+">
     <img src="https://img.shields.io/badge/arch-Apple_Silicon-black" alt="Apple Silicon">
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?logo=windows" alt="Windows 10 / 11">
-    <img src="https://img.shields.io/github/v/release/skot-chen/OpenCodeCat" alt="最新版本">
+    <img src="https://img.shields.io/github/v/release/skot-chen/UsageCat" alt="最新版本">
   </div>
   <div class="dl">
-    <a class="btn" href="https://github.com/skot-chen/OpenCodeCat/releases/latest" data-en="Download for macOS">下载 macOS 版</a>
-    <a class="btn" href="https://github.com/skot-chen/OpenCodeCat/releases/latest" data-en="Download for Windows">下载 Windows 版</a>
-    <a class="btn ghost" href="https://github.com/skot-chen/OpenCodeCat" data-en="GitHub repo">GitHub 仓库</a>
+    <a class="btn" href="https://github.com/skot-chen/UsageCat/releases/latest" data-en="Download for macOS">下载 macOS 版</a>
+    <a class="btn" href="https://github.com/skot-chen/UsageCat/releases/latest" data-en="Download for Windows">下载 Windows 版</a>
+    <a class="btn ghost" href="https://github.com/skot-chen/UsageCat" data-en="GitHub repo">GitHub 仓库</a>
   </div>
   <p class="note" data-en="macOS 13+ (Apple Silicon) · Windows 10 / 11, no install · 中文 / English in the app">macOS 13 及以上（Apple Silicon）· Windows 10 / 11 免安装 · 程序内中文 / English 一键切换</p>
 </header>
@@ -193,7 +193,7 @@
       <li>
         <div>
           <h3 data-en="Download">下载安装</h3>
-          <p data-en="<span class='plat'>macOS</span>From <a href='https://github.com/skot-chen/OpenCodeCat/releases/latest'>Releases</a> download <code>OpenCodeCat-macOS-arm64.dmg</code>, open it and drag OpenCodeCat to Applications.<br><span class='plat'>Windows</span>Download <code>OpenCodeCat-Windows.zip</code>, unzip, double-click <code>OpenCodeCat.exe</code>. If Windows warns, click <b>More info → Run anyway</b>."><span class="plat">macOS</span>从 <a href="https://github.com/skot-chen/OpenCodeCat/releases/latest">Releases</a> 下载 <code>OpenCodeCat-macOS-arm64.dmg</code>，双击打开后把 OpenCodeCat 拖进 Applications，再双击运行。<br><span class="plat">Windows</span>下载 <code>OpenCodeCat-Windows.zip</code>，解压后双击 <code>OpenCodeCat.exe</code>。如果 Windows 提示风险，点<b>更多信息 → 仍要运行</b>。</p>
+          <p data-en="<span class='plat'>macOS</span>From <a href='https://github.com/skot-chen/UsageCat/releases/latest'>Releases</a> download <code>UsageCat-macOS-arm64.dmg</code>, open it and drag UsageCat to Applications.<br><span class='plat'>Windows</span>Download <code>UsageCat-Windows.zip</code>, unzip, double-click <code>UsageCat.exe</code>. If Windows warns, click <b>More info → Run anyway</b>."><span class="plat">macOS</span>从 <a href="https://github.com/skot-chen/UsageCat/releases/latest">Releases</a> 下载 <code>UsageCat-macOS-arm64.dmg</code>，双击打开后把 UsageCat 拖进 Applications，再双击运行。<br><span class="plat">Windows</span>下载 <code>UsageCat-Windows.zip</code>，解压后双击 <code>UsageCat.exe</code>。如果 Windows 提示风险，点<b>更多信息 → 仍要运行</b>。</p>
         </div>
       </li>
       <li>
@@ -247,8 +247,8 @@ chmod 600 ~/.opencode-usage-key
 
 </div>
 
-<footer data-en="A small hand-made tool. Problems? Open an <a href='https://github.com/skot-chen/OpenCodeCat/issues'>issue on GitHub</a>">
-  个人手搓的小工具，有问题请到 <a href="https://github.com/skot-chen/OpenCodeCat/issues">GitHub 提 Issue</a>
+<footer data-en="Formerly OpenCodeCat. A small hand-made tool. Problems? Open an <a href='https://github.com/skot-chen/UsageCat/issues'>issue on GitHub</a>">
+  原名 OpenCodeCat。个人手搓的小工具，有问题请到 <a href="https://github.com/skot-chen/UsageCat/issues">GitHub 提 Issue</a>
 </footer>
 
 <button id="toTop" type="button" aria-label="Back to top">↑</button>
@@ -263,7 +263,7 @@ chmod 600 ~/.opencode-usage-key
   function apply() {
     nodes.forEach((n) => { n.innerHTML = lang === 'en' ? n.dataset.en : n.dataset.zh; });
     document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
-    document.title = lang === 'en' ? 'OpenCodeCat — a desktop cat that shows your AI usage' : zhTitle;
+    document.title = lang === 'en' ? 'UsageCat — a desktop cat that shows your AI usage' : zhTitle;
     btn.textContent = lang === 'en' ? '中文' : 'EN';
   }
   btn.onclick = () => { lang = lang === 'en' ? 'zh' : 'en'; localStorage.setItem('occ_lang', lang); apply(); };

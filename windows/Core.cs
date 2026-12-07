@@ -1,4 +1,4 @@
-// OpenCodeCat for Windows — pure logic (no UI): usage parsing, keys, settings.
+// UsageCat (formerly OpenCodeCat) for Windows — pure logic (no UI): usage parsing, keys, settings.
 // Same behaviour as the macOS app (Sources/opencode-usage-widget/FloatingCatView.swift).
 // C# 5 / .NET Framework 4.x: builds with the csc.exe that ships with Windows (see build.ps1).
 using System;

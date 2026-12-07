@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-// OpenCodeCat — 桌面浮标猫咪，用量监控
+// UsageCat（原名 OpenCodeCat）— 桌面浮标猫咪，用量监控
 // 可拖动、悬停展开指标、点击查看详情
 
 // MARK: - Data
@@ -1385,15 +1385,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appItem = NSMenuItem()
         main.addItem(appItem)
         let appMenu = NSMenu()
-        appMenu.addItem(NSMenuItem(title: "About OpenCodeCat", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: ""))
+        appMenu.addItem(NSMenuItem(title: "About UsageCat", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: ""))
         appMenu.addItem(.separator())
         let services = NSMenu()
         NSApp.servicesMenu = services
         appMenu.addItem(NSMenuItem(title: "Services", action: nil, keyEquivalent: ""))
         appMenu.items.last?.submenu = services
         appMenu.addItem(.separator())
-        appMenu.addItem(NSMenuItem(title: "Hide OpenCodeCat", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
-        appMenu.addItem(NSMenuItem(title: "Quit OpenCodeCat", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        appMenu.addItem(NSMenuItem(title: "Hide UsageCat", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
+        appMenu.addItem(NSMenuItem(title: "Quit UsageCat", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         appItem.submenu = appMenu
 
         let editItem = NSMenuItem()
@@ -1412,7 +1412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-// MARK: - Self-test（CI 跑：OpenCodeCat --selftest，不开窗口）
+// MARK: - Self-test（CI 跑：UsageCat --selftest，不开窗口）
 
 func runSelfTest() -> Int32 {
     var fails = 0
@@ -1473,7 +1473,7 @@ func runSelfTest() -> Int32 {
 
 @main
 @MainActor
-struct OpenCodeCatApp {
+struct UsageCatApp {
     static func main() {
         if CommandLine.arguments.contains("--selftest") { exit(runSelfTest()) }
         let app = NSApplication.shared

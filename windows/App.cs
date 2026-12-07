@@ -1,4 +1,4 @@
-// OpenCodeCat for Windows — UI: the floating cat, the detail panel, the tray icon.
+// UsageCat (formerly OpenCodeCat) for Windows — UI: the floating cat, the detail panel, the tray icon.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -24,8 +24,8 @@ namespace OpenCodeCat
     public static class AppInfo
     {
         // the product name lives here only
-        public const string Name = "OpenCodeCat";
-        public const string Version = "1.1.0";
+        public const string Name = "UsageCat";
+        public const string Version = "1.2.0";
     }
 
     // ================= data + fetching =================
