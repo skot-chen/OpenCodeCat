@@ -147,7 +147,7 @@
 <header class="hero">
   <img class="cat" src="assets/cat.png" alt="OpenCodeCat 像素小猫">
   <h1>OpenCodeCat</h1>
-  <p data-en="A little cat on your desktop that shows your AI usage at a glance. OpenCode (and compatible relays) and Command Code.">桌面上的一只小猫，顺手看一眼用量。支持 OpenCode（及兼容中转）和 Command Code。</p>
+  <p data-en="A little cat on your desktop that shows your AI usage at a glance. OpenCode (and compatible relays), Command Code, Claude Code and Codex.">桌面上的一只小猫，顺手看一眼用量。支持 OpenCode（及兼容中转）、Command Code、Claude Code 和 Codex。</p>
   <div class="badges">
     <img src="https://img.shields.io/badge/macOS-13%2B-black?logo=apple" alt="macOS 13+">
     <img src="https://img.shields.io/badge/arch-Apple_Silicon-black" alt="Apple Silicon">
@@ -169,7 +169,7 @@
   </figure>
   <figure class="shot">
     <img src="assets/widget-error.png" alt="渠道设置面板：名称、Key、用量接口">
-    <figcaption data-en="<b>Provider settings</b>Pick OpenCode or Command Code, paste the key (example provider shown)"><b>渠道设置</b>选 OpenCode 或 Command Code，填名称和 Key（图为示例渠道）</figcaption>
+    <figcaption data-en="<b>Provider settings</b>Pick a provider and paste the key; Claude and Codex need no key (example provider shown)"><b>渠道设置</b>选渠道、填 Key；Claude 和 Codex 不用填（图为示例渠道）</figcaption>
   </figure>
 </div>
 
@@ -181,9 +181,9 @@
       <div><b data-en="Lives on the desktop">常驻桌面</b><p data-en="A pixel cat plus one percentage. Drag it anywhere; it stays there next time.">一只像素小猫加一个百分比，不占地方，位置随便拖，记住后下次还在原地。</p></div>
       <div><b data-en="Three windows">三档用量</b><p data-en="Hover for 5-hour / weekly / monthly bars; click for the full numbers and reset times.">悬停展开 5 小时 / 周 / 月三条进度，单击看完整额度与重置时间。</p></div>
       <div><b data-en="Colour warnings">颜色预警</b><p data-en="Green, yellow, orange, red; a warning at 90% of the month.">绿、黄、橙、红四段变色，月额度到 90% 出一条提醒。</p></div>
-      <div><b data-en="Two providers">两家渠道</b><p data-en="OpenCode (any relay that returns rolling / weekly / monthly percent) and Command Code (5-hour, weekly, and monthly by plan).">OpenCode（任意返回 rolling / weekly / monthly 百分比的中转）和 Command Code（5 小时、每周，月度按套餐估算）。</p></div>
+      <div><b data-en="Four providers">四家渠道</b><p data-en="OpenCode (any relay that returns rolling / weekly / monthly percent), Command Code (monthly by plan), plus Claude Code and Codex (5-hour and weekly).">OpenCode（任意返回 rolling / weekly / monthly 百分比的中转）、Command Code（月度按套餐估算），以及 Claude Code 和 Codex（5 小时 + 每周）。</p></div>
       <div><b data-en="Mac and Windows">Mac 和 Windows</b><p data-en="Same features on both. The Windows version is one small exe, with a tray icon.">两边功能一样。Windows 版就是一个很小的 exe，免安装，托盘里也有图标。</p></div>
-      <div><b data-en="Key stays on your computer">Key 只存本机</b><p data-en="Keys are saved only in your own user folder and never uploaded.">Key 只保存在你自己的用户目录里，不上传到任何地方。</p></div>
+      <div><b data-en="Key stays on your computer">Key 只存本机</b><p data-en="Keys are saved only in your own user folder and never uploaded. For Claude / Codex the app only reads the CLI's login and never refreshes it.">Key 只保存在你自己的用户目录里，不上传到任何地方。Claude / Codex 只读取命令行的登录，不保存、也不替它刷新。</p></div>
     </div>
   </section>
 
@@ -202,7 +202,7 @@
           <p data-en="If the cat says no key was found, use any of these; it refreshes after saving:">第一次打开如果提示找不到 Key，用下面任意一种方式配置，保存后自动刷新：</p>
           <div class="keyways">
             <div data-en="<b>In the app</b><br>Click ⚙ in the details panel, pick the type, paste the key. For a relay, put its usage URL."><b>界面配置</b><br>点详情面板右上角齿轮，选类型、填 Key；用中转时把用量接口改成中转地址。</div>
-            <div data-en="<b>File / environment</b><br>OpenCode: <code>~/.opencode-usage-key</code> or <code>OPENCODE_GO_API_KEY</code>. Command Code: just run <code>cmd login</code> once, or set <code>COMMANDCODE_API_KEY</code>."><b>文件 / 环境变量</b><br>OpenCode：写 <code>~/.opencode-usage-key</code> 或设 <code>OPENCODE_GO_API_KEY</code>。Command Code：登录过 <code>cmd login</code> 就能直接用，或设 <code>COMMANDCODE_API_KEY</code>。</div>
+            <div data-en="<b>File / environment</b><br>OpenCode: <code>~/.opencode-usage-key</code> or <code>OPENCODE_GO_API_KEY</code>. Command Code: just run <code>cmd login</code> once, or set <code>COMMANDCODE_API_KEY</code>. Claude / Codex: no key; sign in once with <code>claude</code> or <code>codex</code> in a terminal."><b>文件 / 环境变量</b><br>OpenCode：写 <code>~/.opencode-usage-key</code> 或设 <code>OPENCODE_GO_API_KEY</code>。Command Code：登录过 <code>cmd login</code> 就能直接用，或设 <code>COMMANDCODE_API_KEY</code>。Claude / Codex：不用 key，在终端用 <code>claude</code> 或 <code>codex</code> 登录过一次就行。</div>
           </div>
         </div>
       </li>
@@ -240,6 +240,7 @@ chmod 600 ~/.opencode-usage-key
       <li data-en="Refreshes every 60 seconds; the details panel also has Refresh now">每 60 秒自动刷一次，详情里也能点立即刷新</li>
       <li data-en="Not tied to one relay: any response with percent for rolling, weekly and monthly works; missing fields are tolerated">不绑定渠道：只要回包里有 rolling、weekly、monthly 各自的 percent 就能直接用，缺字段会自动容错</li>
       <li data-en="Command Code: monthly allowance is estimated from your plan (Go $10, GOAT $70, Pro $80, Max $150 / $300, Teams Pro $40). These are unofficial endpoints and may change.">Command Code：月度上限按套餐估算（Go $10、GOAT $70、Pro $80、Max $150 / $300、Teams Pro $40）。用的是非公开接口，以后可能会变</li>
+      <li data-en="Claude Code / Codex: reads the login the CLI already saved (on Mac, Claude's is in the Keychain). Only Pro / Max and ChatGPT-plan logins have these limits; no monthly bar. If the login expires, run claude / codex once. These are unofficial endpoints and may change.">Claude Code / Codex：读取命令行已经保存的登录（Mac 上 Claude 的在钥匙串里）。只有 Pro / Max 和 ChatGPT 套餐登录才有这些额度，没有月度条。登录过期时在终端运行一次 claude / codex 即可。用的是非公开接口，以后可能会变</li>
       <li data-en="⚙ → Reset to default restores the defaults">齿轮里可以恢复默认设置</li>
     </ul>
   </section>

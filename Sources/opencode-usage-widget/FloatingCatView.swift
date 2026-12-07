@@ -292,7 +292,7 @@ func parseCodex(_ data: Data) -> [String: UsageWindow]? {
 
 func readKeyFile(_ path: String) -> String {
     if path.isEmpty { return "" }
-    (try? String(contentsOfFile: path, encoding: .utf8))?
+    return (try? String(contentsOfFile: path, encoding: .utf8))?
         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 }
 
